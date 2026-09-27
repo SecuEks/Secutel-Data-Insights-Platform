@@ -1,0 +1,193 @@
+﻿{
+    "data":  {
+                 "reportType":  "VV_MAINTENANCE",
+                 "reportName":  "VV Maintenance",
+                 "datasetId":  "5d2d2a48-76db-43e5-a413-e2368351aba5",
+                 "fileId":  "e397ed31-73c3-4bcb-b4f2-728c72c9393c",
+                 "sourceRecords":  6470,
+                 "cleaningMode":  "RAW",
+                 "analyses":  [
+                                  {
+                                      "analysisId":  "a88e99ed-10ac-4c37-aa45-ecad85efdb01",
+                                      "analysisName":  "Error Types",
+                                      "dimension":  "Error Type",
+                                      "measure":  "Error Type",
+                                      "aggregation":  "COUNT",
+                                      "total":  5654,
+                                      "rows":  [
+                                                   {
+                                                       "dimension":  "Streaming",
+                                                       "value":  3419
+                                                   },
+                                                   {
+                                                       "dimension":  "InactiveCamera",
+                                                       "value":  1263
+                                                   },
+                                                   {
+                                                       "dimension":  "NoKeySiteRules Error reading camera [3.0.0.0] for Site ABSA ATM PICK N PAY HYPER Error Device Record not found",
+                                                       "value":  294
+                                                   },
+                                                   {
+                                                       "dimension":  "Not loaded ibutton - Unknown i-Button",
+                                                       "value":  203
+                                                   },
+                                                   {
+                                                       "dimension":  "Front Panel Comms Error",
+                                                       "value":  97
+                                                   },
+                                                   {
+                                                       "dimension":  "CameraError",
+                                                       "value":  67
+                                                   },
+                                                   {
+                                                       "dimension":  "VV_MainsFailure",
+                                                       "value":  26
+                                                   },
+                                                   {
+                                                       "dimension":  "Battery Output: Warning",
+                                                       "value":  21
+                                                   },
+                                                   {
+                                                       "dimension":  "ConfigurationError",
+                                                       "value":  18
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 135473146957398122",
+                                                       "value":  16
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 72455274136338467",
+                                                       "value":  13
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.1 km",
+                                                       "value":  12
+                                                   },
+                                                   {
+                                                       "dimension":  "Fluid Level: Low Fluid",
+                                                       "value":  12
+                                                   },
+                                                   {
+                                                       "dimension":  "Network VodaCom-SA  Error: RegistrationDenied",
+                                                       "value":  11
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.3 km",
+                                                       "value":  10
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.5 km",
+                                                       "value":  10
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.1 km",
+                                                       "value":  9
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.2 km",
+                                                       "value":  9
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 107656143194554529",
+                                                       "value":  9
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 80976299803279458",
+                                                       "value":  9
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 92285434024951921",
+                                                       "value":  9
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.9 km",
+                                                       "value":  8
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 9 km",
+                                                       "value":  8
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 122766731495079947",
+                                                       "value":  8
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.4 km",
+                                                       "value":  7
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.7 km",
+                                                       "value":  7
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 8 km",
+                                                       "value":  7
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 5.8 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.3 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.4 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.7 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 6.9 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 7.3 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 7.9 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 8.2 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 8.4 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error, Distance 8.8 km",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 104125632815825101",
+                                                       "value":  6
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton 112673046778609788",
+                                                       "value":  6
+                                                   }
+                                               ],
+                                      "visualisations":  [
+                                                             "BAR",
+                                                             "COLUMN",
+                                                             "PIE",
+                                                             "TABLE"
+                                                         ],
+                                      "normalization":  {
+                                                            "applied":  false,
+                                                            "field":  null,
+                                                            "collapsed":  0,
+                                                            "unmatched":  [
+
+                                                                          ],
+                                                            "unmatchedDistinctCount":  0
+                                                        }
+                                  }
+                              ]
+             }
+}

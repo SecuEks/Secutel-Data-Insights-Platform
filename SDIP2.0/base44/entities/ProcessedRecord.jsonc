@@ -1,0 +1,146 @@
+{
+  "name": "ProcessedRecord",
+  "type": "object",
+  "properties": {
+    "dataset_id": {
+      "type": "string"
+    },
+    "dataset_name": {
+      "type": "string"
+    },
+    "dataset_type": {
+      "type": "string",
+      "description": "Canonical schema the record was normalized into (vv_analytical, vv_device, generic, ...)"
+    },
+    "date": {
+      "type": "string",
+      "format": "date"
+    },
+    "month": {
+      "type": "string"
+    },
+    "year": {
+      "type": "number"
+    },
+    "agent": {
+      "type": "string"
+    },
+    "team": {
+      "type": "string"
+    },
+    "department": {
+      "type": "string"
+    },
+    "region": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "category": {
+      "type": "string"
+    },
+    "campaign": {
+      "type": "string"
+    },
+    "metric_name": {
+      "type": "string"
+    },
+    "quantity": {
+      "type": "number",
+      "default": 0
+    },
+    "value": {
+      "type": "number",
+      "default": 0
+    },
+    "record_id": {
+      "type": "string",
+      "description": "Source record/device identifier, when the dataset schema defines one"
+    },
+    "vv_category": {
+      "type": "string"
+    },
+    "entity_id": {
+      "type": "string"
+    },
+    "notes": {
+      "type": "string"
+    },
+    "client_id": {
+      "type": "string"
+    },
+    "client_name": {
+      "type": "string"
+    },
+    "serial_number": {
+      "type": "string"
+    },
+    "firmware_version": {
+      "type": "string"
+    },
+    "source_file_id": {
+      "type": "string"
+    },
+    "source_file_name": {
+      "type": "string"
+    },
+    "source_row": {
+      "type": "object",
+      "description": "Original source row with original column names \u2014 lineage, never overwritten",
+      "default": {}
+    },
+    "is_demo": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "required": [
+    "dataset_id"
+  ],
+  "rls": {
+    "read": {},
+    "create": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "super_admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "update": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "super_admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "user_condition": {
+            "role": "super_admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,59 @@
+export const PERMISSIONS = {
+  VIEW_DASHBOARD: 'view_dashboard',
+  VIEW_DATA: 'view_data',
+  UPLOAD_DATA: 'upload_data',
+  MANAGE_DATA: 'manage_data',
+  VIEW_ANALYTICS: 'view_analytics',
+  CREATE_REPORTS: 'create_reports',
+  EXPORT_REPORTS: 'export_reports',
+  MANAGE_ACCESS: 'manage_access',
+  MANAGE_USERS: 'manage_users',
+  MANAGE_INTEGRATIONS: 'manage_integrations',
+  VIEW_AUDIT_LOGS: 'view_audit_logs',
+  MANAGE_SETTINGS: 'manage_settings',
+} as const
+
+export type Permission =
+  (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
+
+export const ROLE_PERMISSIONS = {
+  SUPER_ADMIN: [
+    PERMISSIONS.VIEW_DASHBOARD,
+    PERMISSIONS.VIEW_DATA,
+    PERMISSIONS.UPLOAD_DATA,
+    PERMISSIONS.MANAGE_DATA,
+    PERMISSIONS.VIEW_ANALYTICS,
+    PERMISSIONS.CREATE_REPORTS,
+    PERMISSIONS.EXPORT_REPORTS,
+    PERMISSIONS.MANAGE_ACCESS,
+    PERMISSIONS.MANAGE_USERS,
+    PERMISSIONS.MANAGE_INTEGRATIONS,
+    PERMISSIONS.VIEW_AUDIT_LOGS,
+    PERMISSIONS.MANAGE_SETTINGS,
+  ],
+
+  ADMIN: [
+    PERMISSIONS.VIEW_DASHBOARD,
+    PERMISSIONS.VIEW_DATA,
+    PERMISSIONS.UPLOAD_DATA,
+    PERMISSIONS.MANAGE_DATA,
+    PERMISSIONS.VIEW_ANALYTICS,
+    PERMISSIONS.CREATE_REPORTS,
+    PERMISSIONS.EXPORT_REPORTS,
+    PERMISSIONS.MANAGE_ACCESS,
+    PERMISSIONS.VIEW_AUDIT_LOGS,
+  ],
+
+  AGENT: [
+    PERMISSIONS.VIEW_DASHBOARD,
+    PERMISSIONS.VIEW_DATA,
+    PERMISSIONS.VIEW_ANALYTICS,
+  ],
+} as const
+
+export function roleHasPermission(
+  role: keyof typeof ROLE_PERMISSIONS,
+  permission: Permission,
+): boolean {
+  return ROLE_PERMISSIONS[role].includes(permission as never)
+}

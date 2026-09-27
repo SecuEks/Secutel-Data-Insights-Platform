@@ -1,0 +1,120 @@
+{
+  "name": "DataFile",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string"
+    },
+    "file_type": {
+      "type": "string",
+      "enum": [
+        "csv",
+        "xlsx",
+        "xls",
+        "json"
+      ]
+    },
+    "file_size": {
+      "type": "number",
+      "default": 0
+    },
+    "file_url": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "uploaded",
+        "validating",
+        "processing",
+        "processed",
+        "failed",
+        "archived"
+      ],
+      "default": "uploaded"
+    },
+    "dataset_id": {
+      "type": "string"
+    },
+    "dataset_name": {
+      "type": "string"
+    },
+    "dataset_type": {
+      "type": "string",
+      "description": "Canonical dataset schema this file was processed under (vv_analytical, vv_device, generic, ...)"
+    },
+    "mapping": {
+      "type": "object",
+      "description": "Source column \u2192 target field mapping used for processing",
+      "default": {}
+    },
+    "validation_results": {
+      "type": "object",
+      "description": "Mapping validation errors/warnings and skipped-row counts",
+      "default": {}
+    },
+    "record_count": {
+      "type": "number",
+      "default": 0
+    },
+    "error_message": {
+      "type": "string"
+    },
+    "columns": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": [],
+      "description": "Original source headers, preserved as uploaded"
+    },
+    "validation_warnings": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "processed_date": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "name",
+    "file_type"
+  ],
+  "rls": {
+    "read": {},
+    "create": {},
+    "update": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "super_admin"
+          }
+        },
+        {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      ]
+    },
+    "delete": {
+      "$or": [
+        {
+          "created_by_id": "{{user.id}}"
+        },
+        {
+          "user_condition": {
+            "role": "super_admin"
+          }
+        }
+      ]
+    }
+  }
+}

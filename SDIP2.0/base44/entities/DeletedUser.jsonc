@@ -1,0 +1,86 @@
+{
+  "name": "DeletedUser",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "type": "string"
+    },
+    "email": {
+      "type": "string"
+    },
+    "first_name": {
+      "type": "string"
+    },
+    "last_name": {
+      "type": "string"
+    },
+    "previous_role": {
+      "type": "string"
+    },
+    "previous_status": {
+      "type": "string"
+    },
+    "previous_permissions": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "default": []
+    },
+    "department": {
+      "type": "string"
+    },
+    "region": {
+      "type": "string"
+    },
+    "deleted_by_id": {
+      "type": "string"
+    },
+    "deleted_by_name": {
+      "type": "string"
+    },
+    "deletion_date": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "deletion_reason": {
+      "type": "string"
+    },
+    "reinstated": {
+      "type": "boolean",
+      "default": false
+    },
+    "reinstated_by_id": {
+      "type": "string"
+    },
+    "reinstated_by_name": {
+      "type": "string"
+    },
+    "reinstated_date": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "required": [
+    "user_id",
+    "email"
+  ],
+  "rls": {
+    "read": {
+      "user_condition": {
+        "role": "super_admin"
+      }
+    },
+    "create": {
+      "user_condition": {
+        "role": "super_admin"
+      }
+    },
+    "update": {
+      "user_condition": {
+        "role": "super_admin"
+      }
+    },
+    "delete": false
+  }
+}

@@ -1,0 +1,101 @@
+﻿{
+    "data":  {
+                 "reportType":  "VV_MAINTENANCE",
+                 "reportName":  "VV Maintenance",
+                 "datasetId":  "5d2d2a48-76db-43e5-a413-e2368351aba5",
+                 "fileId":  "e397ed31-73c3-4bcb-b4f2-728c72c9393c",
+                 "sourceRecords":  6470,
+                 "cleaningMode":  "CLEAN",
+                 "analyses":  [
+                                  {
+                                      "analysisId":  "d5c4eaaf-1295-41c1-9a55-b071b46591e3",
+                                      "analysisName":  "Error Types",
+                                      "dimension":  "Error Type",
+                                      "measure":  "Error Type",
+                                      "aggregation":  "COUNT",
+                                      "total":  6445,
+                                      "rows":  [
+                                                   {
+                                                       "dimension":  "Streaming",
+                                                       "value":  3419
+                                                   },
+                                                   {
+                                                       "dimension":  "InactiveCamera",
+                                                       "value":  1263
+                                                   },
+                                                   {
+                                                       "dimension":  "CellTower location error",
+                                                       "value":  471
+                                                   },
+                                                   {
+                                                       "dimension":  "NoKeySiteRules Error reading camera",
+                                                       "value":  376
+                                                   },
+                                                   {
+                                                       "dimension":  "Not configured ibutton",
+                                                       "value":  303
+                                                   },
+                                                   {
+                                                       "dimension":  "Not loaded ibutton",
+                                                       "value":  206
+                                                   },
+                                                   {
+                                                       "dimension":  "NoKeySiteRules: Invalid businesshours parameters",
+                                                       "value":  118
+                                                   },
+                                                   {
+                                                       "dimension":  "Front Panel Comms Error",
+                                                       "value":  97
+                                                   },
+                                                   {
+                                                       "dimension":  "CameraError",
+                                                       "value":  67
+                                                   },
+                                                   {
+                                                       "dimension":  "VV_MainsFailure",
+                                                       "value":  26
+                                                   },
+                                                   {
+                                                       "dimension":  "Battery Output: Warning",
+                                                       "value":  21
+                                                   },
+                                                   {
+                                                       "dimension":  "Invalid ATMProtector device combination",
+                                                       "value":  21
+                                                   },
+                                                   {
+                                                       "dimension":  "ConfigurationError",
+                                                       "value":  18
+                                                   },
+                                                   {
+                                                       "dimension":  "Network  Error",
+                                                       "value":  17
+                                                   },
+                                                   {
+                                                       "dimension":  "Fluid Level: Low Fluid",
+                                                       "value":  12
+                                                   },
+                                                   {
+                                                       "dimension":  "ICCID Change",
+                                                       "value":  10
+                                                   }
+                                               ],
+                                      "visualisations":  [
+                                                             "BAR",
+                                                             "COLUMN",
+                                                             "PIE",
+                                                             "TABLE"
+                                                         ],
+                                      "normalization":  {
+                                                            "applied":  true,
+                                                            "field":  "Error Type",
+                                                            "collapsed":  1542,
+                                                            "unmatched":  [
+
+                                                                          ],
+                                                            "unmatchedDistinctCount":  0
+                                                        }
+                                  }
+                              ]
+             }
+}
