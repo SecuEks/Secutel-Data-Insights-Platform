@@ -1,4 +1,0 @@
-date,agent,team,department,region,status,category,value,quantity
-2026-01-05,Agent 001,Team A,Operations,Gauteng,Completed,A,10000,20
-2026-01-06,Agent 002,Team B,Support,Western Cape,Pending,B,7500,15
-2026-01-07,Agent 003,Team A,Operations,Gauteng,Completed,C,12000,22

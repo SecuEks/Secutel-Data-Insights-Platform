@@ -23,16 +23,24 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Compiled TypeScript artifacts next to source
+# Compiled TypeScript artifacts sitting next to source
 SDIP-Server/src/**/*.js
 SDIP-Server/src/**/*.js.map
 SDIP-Server/src/**/*.d.ts
 SDIP-Server/src/**/*.d.ts.map
 
-# Local SQLite + uploads
+# Local SQLite — all journal modes
 SDIP-Server/data/sdip.sqlite
-SDIP-Server/data/sdip.sqlite-journal
+SDIP-Server/data/sdip.sqlite-*
+SDIP-Server/data/*.sqlite
+SDIP-Server/data/*.sqlite-*
 SDIP-Server/data/uploads/
+
+# Ad-hoc scratch output
+SDIP-Server/clean*.json
+SDIP-Server/raw.json
+SDIP-Server/report-analysis-output.txt
+SDIP-Server/**/test-upload.csv
 
 # Local backups
 *.zip
