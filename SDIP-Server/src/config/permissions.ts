@@ -1,59 +1,83 @@
 export const PERMISSIONS = {
-  VIEW_DASHBOARD: 'view_dashboard',
-  VIEW_DATA: 'view_data',
-  UPLOAD_DATA: 'upload_data',
-  MANAGE_DATA: 'manage_data',
-  VIEW_ANALYTICS: 'view_analytics',
-  CREATE_REPORTS: 'create_reports',
-  EXPORT_REPORTS: 'export_reports',
-  MANAGE_ACCESS: 'manage_access',
   MANAGE_USERS: 'manage_users',
-  MANAGE_INTEGRATIONS: 'manage_integrations',
-  VIEW_AUDIT_LOGS: 'view_audit_logs',
   MANAGE_SETTINGS: 'manage_settings',
+  VIEW_AUDIT: 'view_audit',
+  UPLOAD_DATA: 'upload_data',
+  DELETE_DATA: 'delete_data',
+  VIEW_REPORTS: 'view_reports',
+  PREVIEW_REPORTS: 'preview_reports',
+  GENERATE_REPORTS: 'generate_reports',
+  EXPORT_REPORTS: 'export_reports',
 } as const
 
-export type Permission =
-  (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
+export type Permission = (typeof PERMISSIONS)[keyof typeof PERMISSIONS]
+export type UserRole =
+  | 'SUPER_ADMIN'
+  | 'ADMIN'
+  | 'SENIOR_SUPPORT'
+  | 'SERVICE_DESK'
+  | 'AGENT'
 
-export const ROLE_PERMISSIONS = {
-  SUPER_ADMIN: [
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_DATA,
-    PERMISSIONS.UPLOAD_DATA,
-    PERMISSIONS.MANAGE_DATA,
-    PERMISSIONS.VIEW_ANALYTICS,
-    PERMISSIONS.CREATE_REPORTS,
-    PERMISSIONS.EXPORT_REPORTS,
-    PERMISSIONS.MANAGE_ACCESS,
-    PERMISSIONS.MANAGE_USERS,
-    PERMISSIONS.MANAGE_INTEGRATIONS,
-    PERMISSIONS.VIEW_AUDIT_LOGS,
-    PERMISSIONS.MANAGE_SETTINGS,
-  ],
+export const ROLE_PERMISSIONS: Record<UserRole, Permission[]> = {
+  SUPER_ADMIN: Object.values(PERMISSIONS),
 
   ADMIN: [
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_DATA,
+    PERMISSIONS.MANAGE_USERS,
+    PERMISSIONS.MANAGE_SETTINGS,
+    PERMISSIONS.VIEW_AUDIT,
     PERMISSIONS.UPLOAD_DATA,
-    PERMISSIONS.MANAGE_DATA,
-    PERMISSIONS.VIEW_ANALYTICS,
-    PERMISSIONS.CREATE_REPORTS,
+    PERMISSIONS.DELETE_DATA,
+    PERMISSIONS.VIEW_REPORTS,
+    PERMISSIONS.PREVIEW_REPORTS,
+    PERMISSIONS.GENERATE_REPORTS,
     PERMISSIONS.EXPORT_REPORTS,
-    PERMISSIONS.MANAGE_ACCESS,
-    PERMISSIONS.VIEW_AUDIT_LOGS,
+  ],
+
+  SENIOR_SUPPORT: [
+    PERMISSIONS.VIEW_AUDIT,
+    PERMISSIONS.UPLOAD_DATA,
+    PERMISSIONS.VIEW_REPORTS,
+    PERMISSIONS.PREVIEW_REPORTS,
+    PERMISSIONS.GENERATE_REPORTS,
+    PERMISSIONS.EXPORT_REPORTS,
+  ],
+
+  SERVICE_DESK: [
+    PERMISSIONS.UPLOAD_DATA,
+    PERMISSIONS.VIEW_REPORTS,
+    PERMISSIONS.PREVIEW_REPORTS,
+    PERMISSIONS.GENERATE_REPORTS,
+    PERMISSIONS.EXPORT_REPORTS,
   ],
 
   AGENT: [
-    PERMISSIONS.VIEW_DASHBOARD,
-    PERMISSIONS.VIEW_DATA,
-    PERMISSIONS.VIEW_ANALYTICS,
+    PERMISSIONS.VIEW_REPORTS,
+    PERMISSIONS.PREVIEW_REPORTS,
   ],
-} as const
+}
 
-export function roleHasPermission(
-  role: keyof typeof ROLE_PERMISSIONS,
+export function userHasPermission(
+  role: string,
+  overridesJson: string | null,
   permission: Permission,
 ): boolean {
-  return ROLE_PERMISSIONS[role].includes(permission as never)
+  const normalizedRole = role.trim().toUpperCase() as UserRole
+  if (normalizedRole === 'SUPER_ADMIN') return true
+
+  if (overridesJson) {
+    try {
+      const overrides: unknown = JSON.parse(overridesJson)
+      if (
+        overrides !== null &&
+        typeof overrides === 'object' &&
+        !Array.isArray(overrides) &&
+        typeof (overrides as Record<string, unknown>)[permission] === 'boolean'
+      ) {
+        return Boolean((overrides as Record<string, boolean>)[permission])
+      }
+    } catch { /* fall through */ }
+  }
+
+  const defaults = ROLE_PERMISSIONS[normalizedRole] || []
+  return defaults.includes(permission)
 }

@@ -1,124 +1,284 @@
-const db = globalThis.__B44_DB__ || { auth:{ isAuthenticated: async()=>false, me: async()=>null }, entities:new Proxy({}, { get:()=>({ filter:async()=>[], get:async()=>null, create:async()=>({}), update:async()=>({}), delete:async()=>({}) }) }), integrations:{ Core:{ UploadFile:async()=>({ file_url:'' }) } } };
+// @ts-nocheck
+import React, { useState, useEffect } from "react";
+import { useNavigate, useParams, Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, Loader2, Save, KeyRound, ShieldAlert } from "lucide-react";
 
-import React, { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  ArrowLeft, Mail, Shield, Loader2, Trash2, KeyRound
-} from "lucide-react";
 import PageHeader from "@/components/sdip/PageHeader";
-import StatusBadge from "@/components/sdip/StatusBadge";
-import { LoadingState, EmptyState } from "@/components/sdip/States";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useToast } from "@/components/ui/use-toast";
-import { ROLE_LABELS, ROLE_BADGE_STYLES, userDisplayName, PERMISSIONS } from "@/lib/permissions";
+import {
+  PERMISSION_LABELS,
+  ROLE_DEFAULT_PERMISSIONS,
+  PERMISSIONS,
+  isSuperAdmin,
+} from "@/lib/permissions";
+import { apiRequest } from "@/api/apiClient";
 import { useAuth } from "@/lib/AuthContext";
 
-const PERM_LABELS = {
-  view_dashboard: "View Dashboard", upload_data: "Upload Data", view_data: "View Data",
-  manage_data: "Manage Data", view_analytics: "View Analytics", create_reports: "Create Reports",
-  export_reports: "Export Reports", manage_access: "Manage Access", manage_users: "Manage Users",
-  manage_integrations: "Manage Integrations", view_audit_logs: "View Audit Logs", manage_settings: "Manage Settings"
-};
+const ASSIGNABLE_ROLES = [
+  { value: "ADMIN", label: "Admin" },
+  { value: "SENIOR_SUPPORT", label: "Senior Tech Support" },
+  { value: "SERVICE_DESK", label: "Service Desk" },
+  { value: "AGENT", label: "Agent" },
+  { value: "SUPER_ADMIN", label: "Super Admin" },
+];
 
 export default function UserDetail() {
-  const { id } = useParams();
   const { user: currentUser } = useAuth();
+  const { id } = useParams();
+  const navigate = useNavigate();
   const { toast } = useToast();
   const qc = useQueryClient();
-  const [removing, setRemoving] = useState(false);
 
-  const { data: user, isLoading } = useQuery({
-    queryKey: ["user", id],
-    queryFn: async () => {
-      const list = await db.entities.User.filter({ id }, null, 1);
-      return list?.[0] || null;
-    }
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  
+  const [form, setForm] = useState({
+    first_name: "",
+    last_name: "",
+    email: "",
+    role: "SERVICE_DESK",
   });
+  
+  const [permissionsOverride, setPermissionsOverride] = useState({});
+  const isPlatformSuperAdmin = isSuperAdmin(currentUser);
+  const roleOptions = isSuperAdmin(currentUser)
+    ? ASSIGNABLE_ROLES
+    : ASSIGNABLE_ROLES.filter(({ value }) =>
+        ["SENIOR_SUPPORT", "SERVICE_DESK", "AGENT"].includes(value),
+      );
 
-  const { data: audit } = useQuery({
-    queryKey: ["user-audit", id],
-    queryFn: () => db.entities.AuditLog.filter({ target_id: id }, "-created_date", 20)
-  });
+  useEffect(() => {
+    apiRequest(`/api/users/${id}`)
+      .then((res) => {
+        const u = res?.data;
+        if (!u) throw new Error("User not found");
+        
+        setForm({
+          first_name: u.firstName || "",
+          last_name: u.lastName || "",
+          email: u.email || "",
+          role: u.role || "SERVICE_DESK",
+        });
 
-  const handleRemove = async () => {
-    const reason = prompt(`Reason for removing ${user.email}?`, "No longer with the organization");
-    if (reason === null) return;
-    setRemoving(true);
-    try {
-      await db.functions.invoke("removeUser", { user_id: user.id, reason });
-      qc.invalidateQueries(["user", id]);
-      qc.invalidateQueries(["users"]);
-      toast({ title: "User removed", description: "Historical record preserved." });
-    } catch (err) {
-      toast({ variant: "destructive", title: "Failed", description: err.response?.data?.error || err.message });
-    } finally { setRemoving(false); }
+        // Parse the overrides if they exist
+        if (u.permissions_override) {
+          try {
+            setPermissionsOverride(JSON.parse(u.permissions_override));
+          } catch (e) {
+            console.error("Failed to parse permissions", e);
+          }
+        }
+      })
+      .catch((err) => {
+        toast({ variant: "destructive", title: "Error", description: err?.message || "Failed to load user" });
+        navigate("/users");
+      })
+      .finally(() => setLoading(false));
+  }, [id, navigate, toast]);
+
+  const togglePermission = (key) => {
+    const defaults = ROLE_DEFAULT_PERMISSIONS[form.role.toLowerCase()] || [];
+    setPermissionsOverride((previous) => {
+      const current = previous[key] ?? defaults.includes(key);
+      const next = !current;
+      const updated = { ...previous };
+      if (next === defaults.includes(key)) delete updated[key];
+      else updated[key] = next;
+      return updated;
+    });
   };
 
-  if (isLoading) return <LoadingState />;
-  if (!user) return <EmptyState icon={Mail} title="User not found" />;
+  const handleSave = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await apiRequest(`/api/users/${id}/role`, {
+        method: "PATCH",
+        body: JSON.stringify({
+          role: form.role,
+          firstName: form.first_name,
+          lastName: form.last_name,
+          permissions_override: JSON.stringify(permissionsOverride),
+        }),
+      });
 
-  const status = user.data?.status || "active";
-  const perms = user.role === "super_admin" ? PERMISSIONS : (user.data?.permissions || []);
+      qc.invalidateQueries({ queryKey: ["users"] });
+      toast({ title: "User updated", description: "The user's settings have been saved." });
+      navigate("/users");
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Update failed",
+        description: err?.data?.error || err?.message || "Please try again.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!confirm("Are you sure you want to reset this user's password?")) return;
+    setResetting(true);
+    try {
+      const response = await apiRequest(`/api/users/${id}/reset-password`, { method: "POST" });
+      toast({
+        title: "Password reset",
+        description: `Temporary password: ${response.data.temporaryPassword}`,
+      });
+    } catch (err) {
+      toast({
+        variant: "destructive",
+        title: "Reset failed",
+        description: err?.data?.error || err?.message || "Please try again.",
+      });
+    } finally {
+      setResetting(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex items-center justify-center h-64 text-muted-foreground">
+        <Loader2 className="mr-2 h-5 w-5 animate-spin" /> Loading user…
+      </div>
+    );
+  }
 
   return (
-    <div className="max-w-3xl space-y-6">
+    <div className="w-full space-y-6 max-w-5xl">
       <Link to="/users" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="h-4 w-4" /> Back to users
       </Link>
 
-      <PageHeader
-        title={userDisplayName(user) || user.email}
-        description={user.email}
-        actions={currentUser?.id !== user.id && status !== "removed" ? (
-          <Button variant="outline" onClick={handleRemove} disabled={removing}>
-            {removing ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-            Remove user
-          </Button>
-        ) : null}
+      <PageHeader 
+        title="Edit User" 
+        description={`Manage settings for ${form.email}`} 
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="text-xs uppercase tracking-wider text-muted-foreground">Role</div>
-          <div className="mt-2"><span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${ROLE_BADGE_STYLES[user.role]}`}>{ROLE_LABELS[user.role]}</span></div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="text-xs uppercase tracking-wider text-muted-foreground">Status</div>
-          <div className="mt-2"><StatusBadge status={status} /></div>
-        </div>
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="text-xs uppercase tracking-wider text-muted-foreground">Department</div>
-          <div className="mt-2 text-sm font-medium text-foreground">{user.data?.department || "—"}</div>
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border bg-card p-5">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground"><Shield className="h-4 w-4" /> Permissions</h3>
-        <div className="flex flex-wrap gap-2">
-          {perms.length === 0 ? <span className="text-sm text-muted-foreground">No permissions assigned</span> : perms.map((p) => (
-            <span key={p} className="rounded-lg bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground">{PERM_LABELS[p] || p}</span>
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-xl border border-border bg-card p-5">
-        <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold text-foreground"><KeyRound className="h-4 w-4" /> Activity History</h3>
-        {(audit || []).length === 0 ? <p className="text-sm text-muted-foreground">No recorded activity.</p> : (
-          <div className="space-y-2">
-            {(audit || []).map((a) => (
-              <div key={a.id} className="flex items-center justify-between border-b border-border pb-2 text-sm last:border-0">
-                <div>
-                  <div className="font-medium text-foreground">{a.action}</div>
-                  <div className="text-xs text-muted-foreground">{a.description}</div>
-                </div>
-                <div className="text-xs text-muted-foreground">{a.created_date ? new Date(a.created_date).toLocaleString() : "—"}</div>
+      <form onSubmit={handleSave} className="rounded-xl border border-border bg-card p-6 lg:p-8">
+        
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
+          {/* Basic Details */}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <Label>First name</Label>
+                <Input 
+                  value={form.first_name} 
+                  onChange={(e) => setForm({ ...form, first_name: e.target.value })} 
+                  className="mt-1" 
+                />
               </div>
-            ))}
+              <div>
+                <Label>Last name</Label>
+                <Input 
+                  value={form.last_name} 
+                  onChange={(e) => setForm({ ...form, last_name: e.target.value })} 
+                  className="mt-1" 
+                />
+              </div>
+            </div>
+
+            <div>
+              <Label>Corporate email</Label>
+              <Input 
+                type="email" 
+                value={form.email} 
+                disabled 
+                className="mt-1 bg-muted text-muted-foreground" 
+              />
+              <p className="mt-1 text-xs text-muted-foreground">Email cannot be changed.</p>
+            </div>
+
+            <div>
+              <Label>Base Role *</Label>
+              <select 
+                value={form.role} 
+                onChange={(e) => setForm({ ...form, role: e.target.value })} 
+                className="mt-1 h-9 w-full rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                {roleOptions.map((role) => (
+                  <option key={role.value} value={role.value}>
+                    {role.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {/* Danger Zone: Reset Password */}
+            <div className="mt-8 rounded-lg border border-rose-200 bg-rose-50 p-4 dark:border-rose-500/20 dark:bg-rose-500/5">
+              <h4 className="flex items-center gap-2 text-sm font-semibold text-rose-700 dark:text-rose-400">
+                <ShieldAlert className="h-4 w-4" /> Reset Password
+              </h4>
+              <p className="mt-1 text-xs text-rose-700/80 dark:text-rose-400/80">
+                This generates a one-time temporary password that the user must change at their next login.
+              </p>
+              <Button 
+                type="button" 
+                variant="destructive" 
+                size="sm" 
+                className="mt-3"
+                onClick={handleResetPassword}
+                disabled={resetting}
+              >
+                {resetting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <KeyRound className="mr-2 h-4 w-4" />}
+                Reset Password
+              </Button>
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* Granular Permissions Overrides */}
+          <div className="space-y-4 rounded-xl border border-border bg-muted/20 p-4 lg:p-6">
+            <div>
+              <h3 className="text-sm font-medium text-foreground">Granular Access Overrides</h3>
+              <p className="text-xs text-muted-foreground mt-1">
+                These are effective permissions. Changing a box grants or denies that permission.
+              </p>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              {Object.entries(PERMISSION_LABELS).map(([key, label]) => (
+                <label key={key} className="flex items-start gap-2 text-sm text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={
+                      form.role === "SUPER_ADMIN" ||
+                      (permissionsOverride[key] ??
+                        (ROLE_DEFAULT_PERMISSIONS[form.role.toLowerCase()] || []).includes(key))
+                    }
+                    disabled={
+                      form.role === "SUPER_ADMIN" ||
+                      (!isPlatformSuperAdmin &&
+                        [PERMISSIONS.MANAGE_USERS, PERMISSIONS.MANAGE_SETTINGS].includes(key))
+                    }
+                    onChange={() => togglePermission(key)}
+                    className="mt-0.5 h-4 w-4 rounded border-border text-primary focus:ring-primary"
+                  />
+                  <span className="leading-tight">{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-8 flex justify-end gap-3 border-t border-border pt-6">
+          <Button type="button" variant="outline" onClick={() => navigate("/users")}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={saving}>
+            {saving ? (
+              <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Saving…</>
+            ) : (
+              <><Save className="mr-2 h-4 w-4" /> Save Changes</>
+            )}
+          </Button>
+        </div>
+      </form>
     </div>
   );
 }

@@ -1,9 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import type {
   CreateUserInput,
   UpdateUserRoleInput,
   User,
 } from './user.types.js'
 import { userRepository } from './user.repository.js'
+import { hashPassword } from '../auth/auth.service.js'
 
 export class UserService {
   constructor(private readonly repository: typeof userRepository) {}
@@ -16,14 +18,24 @@ export class UserService {
     return this.repository.findById(id)
   }
 
-  async createUser(input: CreateUserInput): Promise<User> {
+  async createUser(
+    input: CreateUserInput,
+  ): Promise<{ user: User; temporaryPassword: string }> {
     const existingUser = await this.repository.findByEmail(input.email)
 
     if (existingUser && existingUser.deletedAt === null) {
       throw new Error('A user with this email already exists')
     }
 
-    return this.repository.create(input)
+    const temporaryPassword = randomBytes(18).toString('base64url')
+    const passwordHash = await hashPassword(temporaryPassword)
+
+    const user = await this.repository.create({
+      ...input,
+      password_hash: passwordHash,
+      must_change_password: 1,
+    })
+    return { user, temporaryPassword }
   }
 
   async updateUserRole(
@@ -88,4 +100,17 @@ export class UserService {
 
     return reinstatedUser
   }
+
+  async resetUserPassword(id: string): Promise<string> {
+    const user = await this.repository.findById(id)
+    if (!user) throw new Error('User not found')
+
+    const temporaryPassword = randomBytes(18).toString('base64url')
+    const passwordHash = await hashPassword(temporaryPassword)
+
+    const updated = await this.repository.adminResetPassword(id, passwordHash)
+    if (!updated) throw new Error('Failed to reset password')
+    return temporaryPassword
+  }
+
 }

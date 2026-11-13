@@ -19,6 +19,7 @@ npx tsx src/db/seed.ts
 ```
 
 The schema script creates `data/sdip.sqlite` and its tables. The seed script adds a local super administrator, a demo dataset, a demo file, and demo records. These scripts are currently manual; they are not run automatically by `npm run dev`.
+For a fresh database, set `SEED_ADMIN_PASSWORD` in the environment before running the seed script. The seed script does not use or print a shared default password.
 
 ## Configuration
 
@@ -31,6 +32,9 @@ The server loads environment variables through `dotenv`.
 | `CORS_ORIGIN` | `http://localhost:5173` | Allowed frontend origin |
 | `NODE_ENV` | unset | Any value other than `production` enables local development login |
 | `JWT_SECRET` | none | Required for normal JWT verification and token creation; not needed by the local bypass |
+| `SEED_ADMIN_PASSWORD` | none | Required for initial seeding of a fresh database; choose a unique password |
+| `SDIP_SITE_CONFIG_PATH` | `site-config.json` beside the service | Optional path to the private site/owner catalog |
+| `SDIP_SITE_OVERRIDES_PATH` | `site-overrides.json` beside the service | Optional path to private site-region overrides |
 
 Example local `.env`:
 
@@ -40,9 +44,11 @@ HOST=127.0.0.1
 CORS_ORIGIN=http://localhost:5173
 NODE_ENV=development
 JWT_SECRET=replace-this-for-jwt-testing
+SEED_ADMIN_PASSWORD=replace-this-with-a-unique-password
 ```
 
 Do not commit real secrets. The local development token and seeded account are not suitable for production.
+The site catalog and overrides are not included in the repository. Provide them through deployment-managed files and the path variables above. Without a site catalog, the server logs a warning and uses automatic region detection.
 
 ## Running
 

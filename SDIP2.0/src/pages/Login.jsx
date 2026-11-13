@@ -1,158 +1,191 @@
+// @ts-nocheck
 import React, { useState } from "react";
-import { Link } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { Loader2 } from "lucide-react";
 
+import SecutelLogo from "@/components/sdip/SecutelLogo";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { LogIn, Mail, Lock, Loader2 } from "lucide-react";
-import AuthLayout from "@/components/AuthLayout";
-import GoogleIcon from "@/components/GoogleIcon";
-// import SecutelLogo from "@/components/sdip/SecutelLogo";
-import { safeReturnTo } from "@/lib/authReturnTo";
-import { devLogin } from "@/api/apiClient";
-import LogoImage from "@/assets/SecutelLogo.png";
+import { useAuth } from "@/lib/AuthContext";
+
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:4000";
+
+// "password" (default) → password form only
+// "both"               → password form + Microsoft button
+// "oidc"               → Microsoft button only
+const AUTH_MODE = import.meta.env.VITE_AUTH_MODE || "password";
+
+const OIDC_ERROR_MESSAGES = {
+  account_disabled:
+    "Your account has been disabled. Contact an administrator.",
+  state_missing: "Sign-in session expired. Please try again.",
+  state_corrupt: "Sign-in session expired. Please try again.",
+  state_mismatch: "Sign-in session expired. Please try again.",
+  code_missing: "Sign-in was cancelled.",
+  token_exchange_failed:
+    "Could not complete sign-in. Please try again.",
+  invalid_id_token:
+    "Sign-in failed validation. Please try again.",
+  network_error:
+    "Network error. Please check your connection and try again.",
+  exchange_failed:
+    "Could not complete sign-in. Please try again.",
+  exchange_invalid_response:
+    "Sign-in returned an unexpected response. Please try again.",
+  callback_missing_code:
+    "Sign-in was interrupted. Please try again.",
+};
+
+function mapOidcError(code) {
+  return OIDC_ERROR_MESSAGES[code] || decodeURIComponent(code);
+}
+
+function MicrosoftIcon({ className = "h-4 w-4" }) {
+  return (
+    <svg viewBox="0 0 23 23" className={className} aria-hidden="true">
+      <rect x="1" y="1" width="10" height="10" fill="#f25022" />
+      <rect x="12" y="1" width="10" height="10" fill="#7fba00" />
+      <rect x="1" y="12" width="10" height="10" fill="#00a4ef" />
+      <rect x="12" y="12" width="10" height="10" fill="#ffb900" />
+    </svg>
+  );
+}
 
 export default function Login() {
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const { login } = useAuth();
+
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const returnTo = safeReturnTo();
+  // Seed the error from ?error=... so a failed OIDC callback shows a
+  // friendly message on first paint.
+  const [error, setError] = useState(() => {
+    const q = params.get("error");
+    return q ? mapOidcError(q) : "";
+  });
 
-  const handleSubmit = async (e) => {
+  const showPassword = AUTH_MODE !== "oidc";
+  const showMicrosoft = AUTH_MODE !== "password";
+
+  const onSubmit = async (e) => {
     e.preventDefault();
     setError("");
-    setLoading(true);
-
+    setBusy(true);
     try {
-      await devLogin(email);
-
-      window.location.href = returnTo;
+      await login(email.trim(), password);
+      navigate("/", { replace: true });
     } catch (err) {
-      setError(err.message || "Unable to log in");
+      setError(
+        err?.data?.error ||
+          err?.message ||
+          "Unable to sign in. Please try again.",
+      );
     } finally {
-      setLoading(false);
+      setBusy(false);
     }
   };
 
-  const handleGoogle = () => {
-    setError(
-      "Corporate account login will be connected when Secutel OAuth/OIDC is configured.",
-    );
+  const onMicrosoft = () => {
+    // Full-page redirect: the backend sets the state cookie and 302s
+    // to Microsoft. Nothing to do in JS beyond navigating.
+    window.location.href = `${API_BASE_URL}/api/auth/oidc/login`;
   };
 
   return (
-    <AuthLayout
-      icon={LogIn}
-      title="Secutel Data Insights"
-      subtitle="Secure enterprise access — authorized personnel only"
-      footer={
-        <span className="text-xs text-muted-foreground">
-          Access is provisioned by a Super Admin. No public registration.
-        </span>
-      }
-    >
-      <div className="mb-6 flex justify-center">
-        <img src={LogoImage} alt="Secutel Logo" className="h-9" />
-      </div>
-
-      <Button
-        variant="outline"
-        className="w-full h-12 text-sm font-medium mb-6"
-        onClick={handleGoogle}
-        type="button"
-      >
-        <GoogleIcon className="w-5 h-5 mr-2" />
-        Continue with corporate account
-      </Button>
-
-      <div className="relative mb-6">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-border" />
-        </div>
-
-        <div className="relative flex justify-center text-xs uppercase">
-          <span className="bg-card px-3 text-muted-foreground">or</span>
-        </div>
-      </div>
-
-      {error && (
-        <div className="mb-4 p-3 rounded-lg bg-destructive/10 text-destructive text-sm">
-          {error}
-        </div>
-      )}
-
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="email">Email</Label>
-
-          <div className="relative">
-            <Mail
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-
-            <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              autoFocus
-              placeholder="you@secutel.co.za"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className="pl-10 h-12"
-              required
-            />
+    <div className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div className="w-full max-w-md space-y-6">
+        <div className="flex flex-col items-center gap-3">
+          <div className="flex h-12 items-center rounded-lg bg-white px-4">
+            <SecutelLogo className="h-8" />
+          </div>
+          <div className="text-center">
+            <h1 className="font-display text-xl font-semibold text-foreground">
+              Secutel Data Insights
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Secure enterprise access — authorized personnel only
+            </p>
           </div>
         </div>
 
-        <div className="space-y-2">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="password">Password</Label>
-
-            <Link
-              to="/forgot-password"
-              className="text-xs text-primary hover:underline"
-            >
-              Forgot password?
-            </Link>
-          </div>
-
-          <div className="relative">
-            <Lock
-              className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              placeholder="••••••••"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="pl-10 h-12"
-              required
-            />
-          </div>
-        </div>
-
-        <Button
-          type="submit"
-          className="w-full h-12 font-medium"
-          disabled={loading}
-        >
-          {loading ? (
-            <>
-              <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-              Logging in...
-            </>
-          ) : (
-            "Log in"
+        <div className="space-y-4 rounded-xl border border-border bg-card p-6">
+          {error && (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/5 dark:text-rose-400">
+              {error}
+            </div>
           )}
-        </Button>
-      </form>
-    </AuthLayout>
+
+          {showMicrosoft && (
+            <Button
+              type="button"
+              variant="outline"
+              className="w-full"
+              onClick={onMicrosoft}
+              disabled={busy}
+            >
+              <MicrosoftIcon className="mr-2 h-4 w-4" />
+              Sign in with Microsoft
+            </Button>
+          )}
+
+          {showMicrosoft && showPassword && (
+            <div className="relative">
+              <div className="absolute inset-0 flex items-center">
+                <span className="w-full border-t border-border" />
+              </div>
+              <div className="relative flex justify-center text-[10px] uppercase tracking-wider">
+                <span className="bg-card px-2 text-muted-foreground">
+                  or
+                </span>
+              </div>
+            </div>
+          )}
+
+          {showPassword && (
+            <form onSubmit={onSubmit} className="space-y-4">
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-foreground">
+                  Email
+                </label>
+                <input
+                  type="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@secutel.co.za"
+                  autoComplete="username"
+                  required
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-foreground">
+                  Password
+                </label>
+                <input
+                  type="password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                />
+              </div>
+
+              <Button type="submit" className="w-full" disabled={busy}>
+                {busy ? (
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                ) : null}
+                {busy ? "Signing in…" : "Sign in"}
+              </Button>
+            </form>
+          )}
+        </div>
+
+      </div>
+    </div>
   );
 }

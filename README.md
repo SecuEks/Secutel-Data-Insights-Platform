@@ -5,6 +5,8 @@ Secutel Data Insight Platform (SDIP) is a data ingestion, analytics, dashboard a
 - [`SDIP-Server`](SDIP-Server/README.md) — Fastify + TypeScript API with SQLite persistence.
 - [`SDIP2.0`](SDIP2.0/README.md) — React + Vite frontend for the SDIP workspace.
 
+See [PRD.md](PRD.md) for the product purpose, current capability boundaries, target system design, greenfield build sequence, proposed pilot scope, acceptance criteria, milestones, and delivery assumptions.
+
 ---
 
 ## Current State
@@ -64,9 +66,14 @@ The application is production-shaped for a single-tenant internal deployment. Au
 
 ### Dashboard
 - Dataset-scoped view — pick a dataset or "All datasets".
-- KPIs: total records, distinct categories, distinct sites, distinct statuses.
-- Records-over-time chart, status donut, top-sites and top-categories horizontal bars.
+- At-a-glance trend cards and graphs for **VV Maintenance**, **Inactive Cameras**, and **Configuration Errors**.
+- Trend interval selector defaults to **Monthly**, with Quarterly and Yearly options; each interval shows the latest saved report for each dataset and its change versus the immediately previous interval.
+- Report trend history is rebuilt from saved report definitions and their uploaded source files. A trend starts once a report has been generated and saved; missing periods are shown as gaps rather than zero values.
+- KPIs: total records, open errors, distinct categories, distinct sites, and owners.
+- Dashboard is the at-a-glance summary; Analytics adds an individual trend graph and exact period-by-period count/change table for each report, plus record-level and category/site breakdowns.
 - Upload deduplication: only the latest upload per `(dataset, filename)` is counted.
+- The Reports tab highlights unresolved inactive-camera sites older than 24 hours, ranked by the oldest record.
+- Report exports are enabled by default for Admin, Senior Support, and Service Desk; Agent exports remain administrator-controlled via permission overrides.
 
 ### Platform
 - Fastify API with health check, CORS, JWT-compatible auth, role-based permissions.

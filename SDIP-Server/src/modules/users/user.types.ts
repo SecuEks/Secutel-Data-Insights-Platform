@@ -1,4 +1,10 @@
-export const USER_ROLES = ['SUPER_ADMIN', 'ADMIN', 'AGENT'] as const
+export const USER_ROLES = [
+  'SUPER_ADMIN',
+  'ADMIN',
+  'SENIOR_SUPPORT',
+  'SERVICE_DESK',
+  'AGENT',
+] as const
 
 export type UserRole = (typeof USER_ROLES)[number]
 
@@ -7,10 +13,12 @@ export interface User {
   email: string
   firstName: string
   lastName: string
-  role: UserRole
+  role: string
+  permissions_override: string | null
   isActive: boolean
   createdAt: string
   updatedAt: string
+  lastLoginAt?: string | null
   deletedAt: string | null
   deletionReason: string | null
 }
@@ -20,8 +28,12 @@ export interface CreateUserInput {
   firstName: string
   lastName: string
   role: UserRole
+  permissions_override?: string | undefined
 }
 
 export interface UpdateUserRoleInput {
-  role: UserRole
+  role: string
+  permissions_override?: string | undefined
+  firstName?: string | undefined
+  lastName?: string | undefined
 }

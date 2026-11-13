@@ -105,3 +105,50 @@
     @apply bg-background text-foreground font-body;
   }
 }
+
+/* Apply the primary brand color to checkboxes, radios, and range sliders */
+/* html {
+  accent-color: hsl(var(--primary));
+} */
+
+/* Force the selection color for native elements */
+/* select option:checked,
+select option:hover {
+  background-color: hsl(var(--primary)) !important;
+  color: #fff !important;
+} */
+
+/* ==========================================================================
+   GLOBAL FORM & SELECTION OVERRIDES
+   ========================================================================== */
+
+/* 1. Forces ALL checkboxes, radio buttons, and range sliders to use the brand red */
+/* :root {
+  accent-color: hsl(var(--primary));
+} */
+
+/* 2. Target native <select> tags (like the one in the Dashboard) */
+/* select {
+  accent-color: hsl(var(--primary));
+} */
+
+/* Native <option> tags are heavily restricted by the OS, but this helps in Firefox/macOS */
+/* select option:checked,
+select option:hover {
+  background-color: hsl(var(--primary)) !important;
+  color: var(--primary-foreground) !important;
+} */
+
+/* 3. Target Shadcn UI / Radix UI dropdowns (if you replace native selects) */
+/* This makes the hover/selected state in custom dropdowns use the brand color */
+/* [role="option"][data-highlighted] {
+  background-color: hsl(var(--primary)) !important;
+  color: var(--primary-foreground) !important;
+} */
+
+/* 4. Target Shadcn UI checkboxes (if you use the custom UI component) */
+/* button[role="checkbox"][data-state="checked"] {
+  background-color: hsl(var(--primary));
+  border-color: hsl(var(--primary));
+  color: var(--primary-foreground);
+} */

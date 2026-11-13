@@ -1,6 +1,5 @@
 import type { ReportType } from './report-profile.service.js'
 
-
 export type ReportNormalizationStats = {
   applied: boolean
   field: string | null
@@ -12,6 +11,7 @@ export type ReportNormalizationStats = {
 export type ReportAnalysisRowResponse = {
   dimension: string
   value: number
+  secondaryValue?: number
 }
 
 export type ReportAnalysisResponse = {
@@ -28,15 +28,9 @@ export type ReportAnalysisResponse = {
 
 export type CleaningMode = 'CLEAN' | 'RAW'
 
-// export type ReportResponse = {
-//   reportType: ReportType
-//   reportName: string
-//   datasetId: string
-//   fileId: string
-//   sourceRecords: number
-//   cleaningMode?: CleaningMode
-//   analyses: ReportAnalysisResponse[]
-// }
+export type ReportFilters = {
+  regions?: string[]
+}
 
 export type ReportResponse = {
   reportType: ReportType
@@ -45,9 +39,10 @@ export type ReportResponse = {
   fileId: string
   sourceRecords: number
   cleaningMode?: CleaningMode
-  // Auto-computed from the source records' earliest and latest dates.
-  // Falls back to null when the source has no date column.
   periodStart: string | null
   periodEnd: string | null
   analyses: ReportAnalysisResponse[]
+  warnings?: string[]
+  filters?: ReportFilters
+  insights?: string[] // <-- ADDED
 }

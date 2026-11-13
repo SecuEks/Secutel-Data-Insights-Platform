@@ -13,76 +13,82 @@ import {
   ScrollText,
   Settings,
 } from "lucide-react";
-import { hasPermission, isSuperAdmin } from "@/lib/permissions";
+import { hasPermission, isSuperAdmin, PERMISSIONS } from "@/lib/permissions";
 
+// Two classes of tabs:
+//   • No `perm` key → visible to every signed-in user
+//   • With `perm`   → visible only when the user holds that permission
+//   • `superOnly`   → hidden for everyone except SUPER_ADMIN
+//
+// Every `perm` value below references PERMISSIONS.* — no stray strings.
 const TABS = [
+  // ---- Always visible (signed-in users) ----
   {
     label: "Dashboard",
     to: "/",
     icon: LayoutDashboard,
-    perm: "view_dashboard",
     end: true,
-  },
-  {
-    label: "Upload Data",
-    to: "/upload",
-    icon: Upload,
-    perm: "upload_data",
   },
   {
     label: "Data Library",
     to: "/data-library",
     icon: Database,
-    perm: "view_data",
-  },
-  {
-    label: "Data Sources",
-    to: "/data-sources",
-    icon: Plug,
-    perm: "manage_integrations",
   },
   {
     label: "Analytics",
     to: "/analytics",
     icon: BarChart3,
-    perm: "view_analytics",
   },
+
+  // ---- Permission-gated ----
   {
     label: "Reports",
     to: "/reports",
     icon: FileText,
-    perm: "create_reports",
+    perm: PERMISSIONS.VIEW_REPORTS,
+  },
+  {
+    label: "Upload Data",
+    to: "/upload",
+    icon: Upload,
+    perm: PERMISSIONS.UPLOAD_DATA,
+  },
+  {
+    label: "Data Sources",
+    to: "/data-sources",
+    icon: Plug,
+    perm: PERMISSIONS.MANAGE_SETTINGS,
   },
   {
     label: "Users",
     to: "/users",
     icon: Users,
-    perm: "manage_users",
+    perm: PERMISSIONS.MANAGE_USERS,
   },
   {
     label: "Access",
     to: "/access",
     icon: UserCog,
-    perm: "manage_access",
+    perm: PERMISSIONS.MANAGE_USERS,
   },
   {
     label: "Deleted Users",
     to: "/deleted-users",
     icon: FolderLock,
-    perm: "manage_users",
+    perm: PERMISSIONS.MANAGE_USERS,
     superOnly: true,
   },
   {
     label: "Audit Logs",
     to: "/audit",
     icon: ScrollText,
-    perm: "view_audit_logs",
+    perm: PERMISSIONS.VIEW_AUDIT,
   },
   {
     label: "Settings",
     to: "/settings",
     icon: Settings,
-    perm: "manage_settings",
+    perm: PERMISSIONS.MANAGE_SETTINGS,
   },
 ];
 
@@ -90,13 +96,9 @@ export default function TabBar({ user }) {
   const superAdmin = isSuperAdmin(user);
 
   const tabs = TABS.filter((tab) => {
-    // Super Admin has full visibility across the SDIP system.
     if (superAdmin) return true;
-
-    // Deleted Users is restricted to Super Admin.
     if (tab.superOnly) return false;
-
-    // Admin/Agent navigation remains permission-controlled.
+    if (!tab.perm) return true;
     return hasPermission(user, tab.perm);
   });
 

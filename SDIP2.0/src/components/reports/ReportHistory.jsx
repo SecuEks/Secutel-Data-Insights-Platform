@@ -3,23 +3,20 @@ import React from "react";
 import { Eye, Trash2, Download, Loader2, FileText } from "lucide-react";
 import StatusBadge from "@/components/sdip/StatusBadge";
 import { LoadingState, EmptyState } from "@/components/sdip/States";
+import useTablePagination from "@/hooks/useTablePagination";
+import TablePagination from "@/components/ui/table-pagination";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
 // Human-readable labels for server report_type values.
 const REPORT_TYPE_LABELS = {
   VV_MAINTENANCE: "VV Maintenance",
   INACTIVE_CAMERAS: "Inactive Cameras",
+  CONFIGURATION_ERRORS: "Configuration Errors",
 };
 
-// The server currently supports these formats for every saved report.
-// If you later gate formats per-report, replace this with r.export_formats.
 const DEFAULT_EXPORT_FORMATS = ["pdf", "xlsx", "csv"];
 
 function formatDate(value) {
@@ -40,11 +37,14 @@ export default function ReportHistory({
   reports,
   isLoading,
   canExport,
+  canDelete,
   onView,
   onExport,
   onDelete,
   exporting,
 }) {
+  const pagination = useTablePagination(reports || []);
+
   if (isLoading) return <LoadingState />;
 
   if ((reports || []).length === 0) {
@@ -72,13 +72,8 @@ export default function ReportHistory({
           </tr>
         </thead>
         <tbody className="divide-y divide-border">
-          {reports.map((r) => {
-            // A row is viewable if the server gave us the identifiers
-            // needed to rebuild the model on demand. The new
-            // /api/reports/:id/model endpoint does exactly that.
-            const canView = Boolean(
-              r.report_type && r.dataset_id && r.file_id
-            );
+          {pagination.visibleItems.map((r) => {
+            const canView = Boolean(r.report_type && r.dataset_id && r.file_id);
 
             const periodStart = r.period_start ?? r.period_from;
             const periodEnd = r.period_end ?? r.period_to;
@@ -87,18 +82,13 @@ export default function ReportHistory({
                 ? `${periodStart || "—"} → ${periodEnd || "—"}`
                 : "All time";
 
-            const datasetLabel =
-              r.dataset_name || r.dataset_id || "All datasets";
+            const datasetLabel = r.dataset_name || r.dataset_id || "All datasets";
 
             const exportFormats =
-              (r.export_formats && r.export_formats.length
-                ? r.export_formats
-                : DEFAULT_EXPORT_FORMATS
-              ).map((f) => String(f).toLowerCase());
+              (r.export_formats && r.export_formats.length ? r.export_formats : DEFAULT_EXPORT_FORMATS)
+              .map((f) => String(f).toLowerCase());
 
-            const isExportingRow = Boolean(
-              exporting && exporting.startsWith(`${r.id}:`)
-            );
+            const isExportingRow = Boolean(exporting && exporting.startsWith(`${r.id}:`));
 
             return (
               <tr key={r.id} className="hover:bg-accent/30">
@@ -121,13 +111,8 @@ export default function ReportHistory({
                   </span>
                 </td>
 
-                <td className="px-4 py-3 text-muted-foreground">
-                  {periodLabel}
-                </td>
-
-                <td className="px-4 py-3 text-muted-foreground">
-                  {datasetLabel}
-                </td>
+                <td className="px-4 py-3 text-muted-foreground">{periodLabel}</td>
+                <td className="px-4 py-3 text-muted-foreground">{datasetLabel}</td>
 
                 <td className="px-4 py-3">
                   {r.status ? (
@@ -142,10 +127,7 @@ export default function ReportHistory({
                 <td className="px-4 py-3">
                   <div className="flex gap-1">
                     {exportFormats.map((f) => (
-                      <span
-                        key={f}
-                        className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground"
-                      >
+                      <span key={f} className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase text-muted-foreground">
                         {f}
                       </span>
                     ))}
@@ -154,23 +136,15 @@ export default function ReportHistory({
 
                 <td className="px-4 py-3 text-right">
                   <div className="flex justify-end gap-1">
-                    {/* View — always enabled when the row has the
-                        identifiers needed to rebuild the model. */}
                     <button
                       onClick={() => canView && onView?.(r)}
                       disabled={!canView}
                       className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-                      title={
-                        canView
-                          ? "View report"
-                          : "This report is missing identifiers needed to rebuild it"
-                      }
+                      title={canView ? "View report" : "This report is missing identifiers needed to rebuild it"}
                     >
                       <Eye className="h-4 w-4" />
                     </button>
 
-                    {/* Export dropdown — always rendered when the
-                        user has export permission. */}
                     {canExport && (
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -179,42 +153,28 @@ export default function ReportHistory({
                             title="Export"
                             disabled={isExportingRow}
                           >
-                            {isExportingRow ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : (
-                              <Download className="h-4 w-4" />
-                            )}
+                            {isExportingRow ? <Loader2 className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4" />}
                           </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuLabel>Export as</DropdownMenuLabel>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem
-                            onClick={() => onExport?.(r, "pdf")}
-                          >
-                            PDF — management report
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => onExport?.(r, "xlsx")}
-                          >
-                            Excel — analytical workbook
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            onClick={() => onExport?.(r, "csv")}
-                          >
-                            CSV — tabular data
-                          </DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onExport?.(r, "pdf")}>PDF — management report</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onExport?.(r, "xlsx")}>Excel — analytical workbook</DropdownMenuItem>
+                          <DropdownMenuItem onClick={() => onExport?.(r, "csv")}>CSV — tabular data</DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
 
-                    <button
-                      onClick={() => onDelete?.(r)}
-                      className="rounded p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                      title="Delete report"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                    {canDelete && (
+                      <button
+                        onClick={() => onDelete?.(r)}
+                        className="rounded p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                        title="Delete report"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -222,6 +182,16 @@ export default function ReportHistory({
           })}
         </tbody>
       </table>
+      <div className="border-t border-border bg-card px-4 py-3">
+        <TablePagination
+          totalItems={reports.length}
+          currentPage={pagination.currentPage}
+          pageCount={pagination.pageCount}
+          showAll={pagination.showAll}
+          onPageChange={pagination.setPage}
+          onShowAllChange={pagination.setShowAll}
+        />
+      </div>
     </div>
   );
 }

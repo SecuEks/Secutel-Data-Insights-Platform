@@ -2,13 +2,7 @@
 import React, { useState, useMemo } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Users,
-  Search,
-  UserPlus,
-  Eye,
-  Trash2,
-} from "lucide-react";
+import { Users, Search, UserPlus, Eye, Trash2 } from "lucide-react";
 
 import PageHeader from "@/components/sdip/PageHeader";
 import StatusBadge from "@/components/sdip/StatusBadge";
@@ -20,13 +14,16 @@ import {
   ROLE_LABELS,
   ROLE_BADGE_STYLES,
   userDisplayName,
+  hasPermission,
 } from "@/lib/permissions";
 import { useAuth } from "@/lib/AuthContext";
 import { apiRequest } from "@/api/apiClient";
+import useTablePagination from "@/hooks/useTablePagination";
+import TablePagination from "@/components/ui/table-pagination";
 
 function normalizeRole(role) {
   if (!role) return "";
-  return role.toLowerCase();
+  return String(role).toLowerCase();
 }
 
 function getUserStatus(user) {
@@ -45,6 +42,8 @@ export default function UserManagement() {
   const [statusFilter, setStatusFilter] = useState("");
   const [removing, setRemoving] = useState(null);
 
+  const canManageUsers = hasPermission(currentUser, "manage_users");
+
   const {
     data: usersResponse,
     isLoading,
@@ -52,6 +51,8 @@ export default function UserManagement() {
   } = useQuery({
     queryKey: ["users"],
     queryFn: () => apiRequest("/api/users"),
+    enabled: canManageUsers,
+    refetchOnWindowFocus: false,
   });
 
   const users = usersResponse?.data || [];
@@ -61,10 +62,8 @@ export default function UserManagement() {
 
     if (search) {
       const q = search.toLowerCase();
-
       list = list.filter((u) => {
         const name = userDisplayName(u) || "";
-
         return (
           (u.email || "").toLowerCase().includes(q) ||
           name.toLowerCase().includes(q)
@@ -73,19 +72,16 @@ export default function UserManagement() {
     }
 
     if (roleFilter) {
-      list = list.filter(
-        (u) => normalizeRole(u.role) === roleFilter,
-      );
+      list = list.filter((u) => normalizeRole(u.role) === roleFilter);
     }
 
     if (statusFilter) {
-      list = list.filter(
-        (u) => getUserStatus(u) === statusFilter,
-      );
+      list = list.filter((u) => getUserStatus(u) === statusFilter);
     }
 
     return list;
   }, [users, search, roleFilter, statusFilter]);
+  const pagination = useTablePagination(filtered);
 
   const handleRemove = async (u) => {
     const reason = window.prompt(
@@ -109,18 +105,11 @@ export default function UserManagement() {
     try {
       await apiRequest(`/api/users/${u.id}`, {
         method: "DELETE",
-        body: JSON.stringify({
-          reason: reason.trim(),
-        }),
+        body: JSON.stringify({ reason: reason.trim() }),
       });
 
-      await qc.invalidateQueries({
-        queryKey: ["users"],
-      });
-
-      await qc.invalidateQueries({
-        queryKey: ["deleted-users"],
-      });
+      await qc.invalidateQueries({ queryKey: ["users"] });
+      await qc.invalidateQueries({ queryKey: ["deleted-users"] });
 
       toast({
         title: "User removed",
@@ -131,14 +120,31 @@ export default function UserManagement() {
         variant: "destructive",
         title: "Failed",
         description:
-          err?.data?.error ||
-          err?.message ||
-          "Unable to remove user.",
+          err?.data?.error || err?.message || "Unable to remove user.",
       });
     } finally {
       setRemoving(null);
     }
   };
+
+  // -----------------------------------------------------------------
+  // Permission gate
+  // -----------------------------------------------------------------
+  if (!canManageUsers) {
+    return (
+      <div className="space-y-6">
+        <PageHeader
+          title="User Management"
+          description="Provision, manage, and audit user access across the platform"
+        />
+        <EmptyState
+          icon={Users}
+          title="You don't have access to this page"
+          description="Ask a super admin to grant you the Manage Users permission."
+        />
+      </div>
+    );
+  }
 
   if (error) {
     return (
@@ -158,9 +164,7 @@ export default function UserManagement() {
 
         <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 dark:border-rose-500/20 dark:bg-rose-500/5 dark:text-rose-400">
           Unable to load users from the SDIP server.
-          <div className="mt-1 text-xs opacity-80">
-            {error.message}
-          </div>
+          <div className="mt-1 text-xs opacity-80">{error.message}</div>
         </div>
       </div>
     );
@@ -184,7 +188,6 @@ export default function UserManagement() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -233,32 +236,24 @@ export default function UserManagement() {
                 <th className="px-4 py-3 font-medium">Role</th>
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3 font-medium">Last login</th>
-                <th className="px-4 py-3 text-right font-medium">
-                  Actions
-                </th>
+                <th className="px-4 py-3 text-right font-medium">Actions</th>
               </tr>
             </thead>
-
             <tbody className="divide-y divide-border">
-              {filtered.map((u) => {
+              {pagination.visibleItems.map((u) => {
                 const status = getUserStatus(u);
                 const role = normalizeRole(u.role);
 
                 return (
-                  <tr
-                    key={u.id}
-                    className="hover:bg-accent/30"
-                  >
+                  <tr key={u.id} className="hover:bg-accent/30">
                     <td className="px-4 py-3">
                       <div className="font-medium text-foreground">
                         {userDisplayName(u) || "—"}
                       </div>
-
                       <div className="text-xs text-muted-foreground">
                         {u.email}
                       </div>
                     </td>
-
                     <td className="px-4 py-3">
                       <span
                         className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
@@ -268,19 +263,14 @@ export default function UserManagement() {
                         {ROLE_LABELS[role] || u.role}
                       </span>
                     </td>
-
                     <td className="px-4 py-3">
                       <StatusBadge status={status} />
                     </td>
-
                     <td className="px-4 py-3 text-muted-foreground">
                       {u.lastLoginAt
-                        ? new Date(
-                            u.lastLoginAt,
-                          ).toLocaleDateString()
+                        ? new Date(u.lastLoginAt).toLocaleDateString()
                         : "—"}
                     </td>
-
                     <td className="px-4 py-3 text-right">
                       <div className="flex justify-end gap-1">
                         <Link
@@ -291,17 +281,16 @@ export default function UserManagement() {
                           <Eye className="h-4 w-4" />
                         </Link>
 
-                        {u.id !== currentUser?.id &&
-                          status !== "removed" && (
-                            <button
-                              onClick={() => handleRemove(u)}
-                              disabled={removing === u.id}
-                              className="rounded p-1.5 text-muted-foreground hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-rose-500/10"
-                              title="Remove user"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          )}
+                        {u.id !== currentUser?.id && status !== "removed" && (
+                          <button
+                            onClick={() => handleRemove(u)}
+                            disabled={removing === u.id}
+                            className="rounded p-1.5 text-muted-foreground hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-rose-500/10"
+                            title="Remove user"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -310,6 +299,16 @@ export default function UserManagement() {
             </tbody>
           </table>
         </div>
+      )}
+      {!isLoading && filtered.length > 0 && (
+        <TablePagination
+          totalItems={filtered.length}
+          currentPage={pagination.currentPage}
+          pageCount={pagination.pageCount}
+          showAll={pagination.showAll}
+          onPageChange={pagination.setPage}
+          onShowAllChange={pagination.setShowAll}
+        />
       )}
     </div>
   );

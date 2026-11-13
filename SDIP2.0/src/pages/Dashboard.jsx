@@ -1,621 +1,346 @@
 // @ts-nocheck
-
-import React, { useState, useEffect, useMemo, useCallback } from "react";
+import React, { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { apiRequest } from "@/api/apiClient";
-
 import {
-  ResponsiveContainer,
-  AreaChart,
   Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  BarChart,
+  AreaChart,
   Bar,
-  PieChart,
-  Pie,
+  BarChart,
+  CartesianGrid,
   Cell,
   Legend,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
 } from "recharts";
-
-import {
-  Database,
-  Layers,
-  MapPin,
-  Activity,
-  Filter,
-  RefreshCw,
-  TrendingUp,
-} from "lucide-react";
-
+import { AlertCircle, Building2, Database, Layers, MapPin, RefreshCw } from "lucide-react";
 import PageHeader from "@/components/sdip/PageHeader";
-import FilterBar from "@/components/sdip/FilterBar";
-import { LoadingState, EmptyState, ErrorState } from "@/components/sdip/States";
+import ReportTrendOverview from "@/components/sdip/ReportTrendOverview";
+import { ErrorState, LoadingState } from "@/components/sdip/States";
 
-// ---------------------------------------------------------------------------
-// Palette
-//
-// A desaturated, coherent palette. Primary red for the "hero" chart, muted
-// blue/violet for secondary, and a neutral gray for overflow.
-// ---------------------------------------------------------------------------
-const PALETTE = {
-  primary: "#e11d48",
-  primarySoft: "rgba(225, 29, 72, 0.12)",
-  secondary: "#6366f1",
-  secondarySoft: "rgba(99, 102, 241, 0.12)",
-  emerald: "#059669",
-  amber: "#d97706",
-  violet: "#7c3aed",
-  cyan: "#0891b2",
+const EMPTY_DATA = {
+  reportTrends: [],
+  kpis: {},
+  trend: [],
+  statusBreakdown: [],
+  dynamicBreakdowns: [],
 };
 
-const DONUT_COLORS = [
-  "#e11d48",
-  "#6366f1",
-  "#0891b2",
-  "#059669",
-  "#d97706",
-  "#7c3aed",
-  "#db2777",
-  "#14b8a6",
-  "#a1a1aa",
-];
+const CHART_COLORS = ["#e11d48", "#6366f1", "#0891b2", "#059669", "#d97706", "#7c3aed"];
 
-function formatNumber(n) {
-  if (n === null || n === undefined) return "—";
-  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-  if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
-  return Number(n).toLocaleString();
+function unwrap(response) {
+  if (response && typeof response === "object" && "data" in response) {
+    return response.data;
+  }
+  return response;
 }
 
-// ---------------------------------------------------------------------------
-// KPI card
-// ---------------------------------------------------------------------------
+function formatNumber(value) {
+  if (value === null || value === undefined) return "—";
+  return Number(value).toLocaleString("en-ZA");
+}
 
-function KpiCard({ label, value, icon: Icon, hint, accent = "primary" }) {
-  const accentMap = {
-    primary: { bg: "bg-rose-50 dark:bg-rose-500/10", fg: "text-rose-600 dark:text-rose-400" },
-    violet: { bg: "bg-violet-50 dark:bg-violet-500/10", fg: "text-violet-600 dark:text-violet-400" },
-    emerald: { bg: "bg-emerald-50 dark:bg-emerald-500/10", fg: "text-emerald-600 dark:text-emerald-400" },
-    amber: { bg: "bg-amber-50 dark:bg-amber-500/10", fg: "text-amber-600 dark:text-amber-400" },
-  };
-  const { bg, fg } = accentMap[accent] || accentMap.primary;
-
+function SummaryCard({ label, value, icon: Icon, hint, color }) {
   return (
-    <div className="rounded-xl border border-border bg-card p-5 transition-shadow hover:shadow-sm">
+    <article className="rounded-xl border border-border bg-card p-5">
       <div className="flex items-start justify-between">
         <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
           {label}
         </div>
-        <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${bg}`}>
-          <Icon className={`h-4 w-4 ${fg}`} />
+        <div className={`flex h-8 w-8 items-center justify-center rounded-lg ${color}`}>
+          <Icon className="h-4 w-4" />
         </div>
       </div>
       <div className="mt-3 font-display text-2xl font-semibold tracking-tight text-foreground">
-        {value}
+        {formatNumber(value)}
       </div>
-      {hint && (
-        <div className="mt-1 truncate text-[11px] text-muted-foreground">
-          {hint}
-        </div>
-      )}
-    </div>
+      <div className="mt-1 truncate text-[11px] text-muted-foreground">{hint}</div>
+    </article>
   );
 }
 
-// ---------------------------------------------------------------------------
-// Card wrapper
-// ---------------------------------------------------------------------------
-
-function Card({ title, subtitle, right, children, className = "" }) {
+function DashboardChartCard({ title, children, className = "" }) {
   return (
-    <div
-      className={`flex flex-col rounded-xl border border-border bg-card p-5 ${className}`}
-    >
-      <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-          {subtitle && (
-            <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p>
-          )}
-        </div>
-        {right}
-      </div>
-      <div className="flex-1">{children}</div>
-    </div>
+    <section className={`rounded-xl border border-border bg-card p-5 ${className}`}>
+      <h2 className="mb-4 text-sm font-semibold text-foreground">{title}</h2>
+      {children}
+    </section>
   );
 }
-
-// ---------------------------------------------------------------------------
-// Custom donut center label
-// ---------------------------------------------------------------------------
-
-function DonutCenterLabel({ viewBox, total }) {
-  if (!viewBox) return null;
-  const cx = viewBox.cx;
-  const cy = viewBox.cy;
-  return (
-    <g>
-      <text
-        x={cx}
-        y={cy - 4}
-        textAnchor="middle"
-        dominantBaseline="middle"
-        style={{ fontSize: 22, fontWeight: 600, fill: "hsl(var(--foreground))" }}
-      >
-        {formatNumber(total)}
-      </text>
-      <text
-        x={cx}
-        y={cy + 18}
-        textAnchor="middle"
-        dominantBaseline="middle"
-        style={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }}
-      >
-        records
-      </text>
-    </g>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Custom tooltip
-// ---------------------------------------------------------------------------
-
-function ChartTooltip({ active, payload, label }) {
-  if (!active || !payload || !payload.length) return null;
-  return (
-    <div className="rounded-lg border border-border bg-popover px-3 py-2 shadow-md">
-      {label && (
-        <div className="mb-1 text-[11px] font-medium text-foreground">
-          {label}
-        </div>
-      )}
-      {payload.map((p, i) => (
-        <div key={i} className="flex items-center gap-2 text-xs">
-          <span
-            className="inline-block h-2 w-2 rounded-full"
-            style={{ backgroundColor: p.color || p.fill }}
-          />
-          <span className="text-muted-foreground">{p.name}:</span>
-          <span className="font-medium text-foreground">
-            {formatNumber(p.value)}
-          </span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Filter helpers
-// ---------------------------------------------------------------------------
-
-function buildApiFilters(values, datasetId) {
-  const apiFilters = {};
-  if (datasetId) apiFilters.datasetIds = [datasetId];
-  if (values.year) apiFilters.years = [Number(values.year)];
-  if (values.month) apiFilters.months = [Number(values.month)];
-  if (values.team) apiFilters.teams = [values.team];
-  if (values.department) apiFilters.departments = [values.department];
-  if (values.region) apiFilters.regions = [values.region];
-  if (values.status) apiFilters.statuses = [values.status];
-  if (values.agent) apiFilters.agents = [values.agent];
-  return apiFilters;
-}
-
-function normalizeChartData(data) {
-  return {
-    ...data,
-    trend: (data?.trend || [])
-      .filter((item) => item.date)
-      .map((item) => ({
-        ...item,
-        month: item.month || item.date || "—",
-      })),
-    statusBreakdown: (data?.statusBreakdown || []).map((item) => ({
-      ...item,
-      status: item.status || item.name || "Unknown",
-      count: item.count ?? item.value ?? 0,
-    })),
-    teamBreakdown: (data?.teamBreakdown || []).map((item) => ({
-      ...item,
-      team: item.team || item.name || "Unknown",
-    })),
-    regionBreakdown: (data?.regionBreakdown || []).map((item) => ({
-      ...item,
-      region: item.region || item.name || "Unknown",
-    })),
-    categoryBreakdown: (data?.categoryBreakdown || []).map((item) => ({
-      ...item,
-      category: item.category || item.name || "Unknown",
-    })),
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Dashboard
-// ---------------------------------------------------------------------------
 
 export default function Dashboard() {
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const [filters, setFilters] = useState({});
   const [datasets, setDatasets] = useState([]);
   const [datasetId, setDatasetId] = useState("");
-  const [mountFilters, setMountFilters] = useState(false);
+  const [trendPeriod, setTrendPeriod] = useState("monthly");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
 
-  // Load datasets once
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const filters = { trendPeriod };
+      if (datasetId) filters.datasetIds = [datasetId];
+      const response = await apiRequest("/api/dashboard", {
+        method: "POST",
+        body: JSON.stringify(filters),
+      });
+      setData(unwrap(response) || EMPTY_DATA);
+    } catch (requestError) {
+      setError(
+        requestError?.data?.error ||
+          requestError?.message ||
+          "Failed to load dashboard summary",
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [datasetId, trendPeriod]);
+
   useEffect(() => {
+    let active = true;
     apiRequest("/api/datasets")
-      .then((res) => {
-        const list = res?.data ?? res ?? [];
+      .then((response) => {
+        if (!active) return;
+        const list = unwrap(response) || [];
         setDatasets(Array.isArray(list) ? list : []);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) setDatasets([]);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const load = useCallback(
-    async (filterValues = filters, scopedDatasetId = datasetId) => {
-      setLoading(true);
-      setError(null);
-      try {
-        const apiFilters = buildApiFilters(filterValues, scopedDatasetId);
-        const res = await apiRequest("/api/dashboard", {
-          method: "POST",
-          body: JSON.stringify(apiFilters),
-        });
-        setData(normalizeChartData(res.data));
-      } catch (err) {
-        setError(err?.message || "Failed to load dashboard data");
-      } finally {
-        setLoading(false);
-      }
-    },
-    [filters, datasetId],
-  );
-
   useEffect(() => {
-    load(filters, datasetId);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [datasetId]);
+    load();
+  }, [load]);
 
-  const filterDefs = useMemo(() => {
-    if (!data?.filters) return [];
-    const f = data.filters;
-    const defs = [];
-    if (f.years?.length) defs.push({ key: "year", label: "Year", options: f.years });
-    if (f.months?.length) defs.push({ key: "month", label: "Month", options: f.months });
-    if (f.teams?.length) defs.push({ key: "team", label: "Team", options: f.teams });
-    if (f.departments?.length)
-      defs.push({ key: "department", label: "Department", options: f.departments });
-    if (f.regions?.length) defs.push({ key: "region", label: "Region", options: f.regions });
-    if (f.statuses?.length) defs.push({ key: "status", label: "Status", options: f.statuses });
-    if (f.agents?.length) defs.push({ key: "agent", label: "Agent", options: f.agents });
-    return defs;
-  }, [data]);
+  if (loading && !data) return <LoadingState label="Loading dashboard summary…" />;
+  if (error && !data) return <ErrorState description={error} onRetry={load} />;
 
-  const handleFilterChange = (key, value) => {
-    setFilters((current) => {
-      const next = { ...current };
-      if (value) next[key] = value;
-      else delete next[key];
-      return next;
-    });
-  };
-
-  const resetFilters = () => {
-    setFilters({});
-    load({}, datasetId);
-  };
-
-  if (loading && !data) {
-    return <LoadingState label="Aggregating dashboard metrics…" />;
-  }
-
-  if (error && !data) {
-    return (
-      <ErrorState description={error} onRetry={() => load(filters, datasetId)} />
-    );
-  }
-
-  const k = data?.kpis || {};
-  const isEmpty = (data?.trend || []).length === 0;
+  const dashboardData = data || EMPTY_DATA;
+  const kpis = dashboardData.kpis || {};
+  const recordTrend = Array.isArray(dashboardData.trend) ? dashboardData.trend : [];
+  const statusBreakdown = Array.isArray(dashboardData.statusBreakdown)
+    ? dashboardData.statusBreakdown
+    : [];
+  const dynamicBreakdowns = Array.isArray(dashboardData.dynamicBreakdowns)
+    ? dashboardData.dynamicBreakdowns
+    : [];
+  const summaryBreakdowns = dynamicBreakdowns
+    .filter((breakdown) => ["Error Type", "Report", "Site_Name"].includes(breakdown.dimension))
+    .map((breakdown) => ({ ...breakdown, data: breakdown.data.slice(0, 5) }));
   const scopedDatasetName =
-    datasets.find((d) => d.id === datasetId)?.name || "All datasets";
-
-  const donutTotal = (data?.statusBreakdown || []).reduce(
-    (s, r) => s + (r.value || 0),
-    0,
-  );
-
-  const topCategories = (data?.categoryBreakdown || []).slice(0, 12);
-  const topSites = (data?.regionBreakdown || []).slice(0, 12);
+    datasets.find((dataset) => dataset.id === datasetId)?.name || "All datasets";
 
   return (
     <div className="space-y-6">
-      {/* Header ------------------------------------------------------------ */}
       <PageHeader
         title="Operational Dashboard"
-        description={`Centralized view · ${scopedDatasetName}`}
+        description={`At-a-glance report health · ${scopedDatasetName}`}
         actions={
           <>
-          <button onClick={() => {setMountFilters(!mountFilters)}} className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent">
-            Filters
-          </button>
             <select
+              aria-label="Dataset"
               value={datasetId}
-              onChange={(e) => setDatasetId(e.target.value)}
+              onChange={(event) => setDatasetId(event.target.value)}
               className="rounded-lg border border-border bg-background px-3 py-1.5 text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
             >
               <option value="">All datasets</option>
-              {datasets.map((d) => (
-                <option key={d.id} value={d.id}>
-                  {d.name || d.dataset_name || d.id}
+              {datasets.map((dataset) => (
+                <option key={dataset.id} value={dataset.id}>
+                  {dataset.name || dataset.dataset_name || dataset.id}
                 </option>
               ))}
             </select>
-            {/* <button
-              onClick={() => load(filters, datasetId)}
-              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent"
+            <button
+              type="button"
+              onClick={load}
+              disabled={loading}
+              className="inline-flex items-center gap-2 rounded-lg border border-border px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:bg-accent disabled:opacity-50"
             >
-              <RefreshCw className="h-4 w-4" />
+              <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
               Refresh
-            </button> */}
+            </button>
           </>
         }
       />
 
-      {/* Filters ----------------------------------------------------------- */}
-      {mountFilters && filterDefs.length > 0 && (
-        <div className="rounded-xl border border-border bg-card p-4">
-          <div className="mb-3 flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-            <Filter className="h-3.5 w-3.5" />
-            Filters
-          </div>
-          <FilterBar
-            filters={filterDefs}
-            values={filters}
-            onChange={handleFilterChange}
-            onReset={resetFilters}
-          />
-          <button
-            onClick={() => load(filters, datasetId)}
-            className="mt-3 rounded-lg bg-primary px-4 py-1.5 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
-          >
-            Apply
-          </button>
+      {error && (
+        <div role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
+          Dashboard refresh failed: {error}
         </div>
       )}
 
-      {/* KPIs -------------------------------------------------------------- */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <KpiCard
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <SummaryCard
           label="Total Records"
-          value={formatNumber(k.total_records)}
+          value={kpis.total_records}
           icon={Database}
-          accent="primary"
-          hint={scopedDatasetName}
+          hint="Current dataset scope"
+          color="bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400"
         />
-        <KpiCard
+        <SummaryCard
+          label="Open Errors"
+          value={kpis.in_error_count}
+          icon={AlertCircle}
+          hint="Records still in error status"
+          color="bg-amber-50 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400"
+        />
+        <SummaryCard
           label="Categories"
-          value={formatNumber(k.distinct_categories)}
+          value={kpis.distinct_categories}
           icon={Layers}
-          accent="violet"
-          hint="Distinct operational categories"
+          hint="Observed error categories"
+          color="bg-violet-50 text-violet-600 dark:bg-violet-500/10 dark:text-violet-400"
         />
-        <KpiCard
+        <SummaryCard
           label="Sites"
-          value={formatNumber(k.distinct_regions)}
+          value={kpis.distinct_sites}
           icon={MapPin}
-          accent="emerald"
           hint="Distinct sites observed"
+          color="bg-emerald-50 text-emerald-600 dark:bg-emerald-500/10 dark:text-emerald-400"
         />
-        <KpiCard
-          label="Statuses"
-          value={formatNumber(k.distinct_statuses)}
-          icon={Activity}
-          accent="amber"
-          hint="Distinct status values"
+        <SummaryCard
+          label="Owners"
+          value={kpis.distinct_owners}
+          icon={Building2}
+          hint="Distinct owners observed"
+          color="bg-rose-50 text-rose-600 dark:bg-rose-500/10 dark:text-rose-400"
         />
       </div>
 
-      {/* Content ----------------------------------------------------------- */}
-      {isEmpty ? (
-        <EmptyState
-          icon={Database}
-          title="No data for this scope"
-          description="Upload a file to this dataset or select a different dataset to see its metrics."
-        />
-      ) : (
-        <>
-          {/* Row 1: trend + donut ---------------------------------------- */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-            <Card
-              title="Records Over Time"
-              subtitle="Daily record count"
-              className="lg:col-span-2"
-              right={
-                <div className="flex items-center gap-1 rounded-md bg-muted/50 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  <TrendingUp className="h-3 w-3" />
-                  {data.trend.length} points
-                </div>
-              }
-            >
-              <ResponsiveContainer width="100%" height={280}>
-                <AreaChart
-                  data={data.trend}
-                  margin={{ left: -16, right: 8, top: 8, bottom: 0 }}
-                >
+      <ReportTrendOverview
+        series={dashboardData.reportTrends || []}
+        period={trendPeriod}
+        onPeriodChange={setTrendPeriod}
+      />
+
+      <section className="space-y-4">
+        <div>
+          <h2 className="text-base font-semibold text-foreground">Operational snapshot</h2>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            Current record activity and the leading status, site, and error categories.
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+          <DashboardChartCard
+            title="Records over time"
+            className={statusBreakdown.length > 0 ? "lg:col-span-2" : "lg:col-span-3"}
+          >
+            {recordTrend.length > 0 ? (
+              <ResponsiveContainer width="100%" height={250}>
+                <AreaChart data={recordTrend} margin={{ left: -16, right: 8, top: 8, bottom: 0 }}>
                   <defs>
-                    <linearGradient id="recGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor={PALETTE.primary} stopOpacity={0.35} />
-                      <stop offset="95%" stopColor={PALETTE.primary} stopOpacity={0} />
+                    <linearGradient id="dashboard-records" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#e11d48" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#e11d48" stopOpacity={0} />
                     </linearGradient>
                   </defs>
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    vertical={false}
-                    stroke="hsl(var(--border))"
-                    strokeOpacity={0.6}
-                  />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="hsl(var(--border))" />
                   <XAxis
-                    dataKey="month"
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
+                    dataKey="date"
+                    tick={{ fontSize: 10 }}
                     tickLine={false}
                     axisLine={false}
-                    interval="preserveStartEnd"
-                    minTickGap={40}
+                    minTickGap={35}
                   />
-                  <YAxis
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={45}
-                  />
-                  <Tooltip content={<ChartTooltip />} cursor={{ stroke: "hsl(var(--border))" }} />
+                  <YAxis tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={42} />
+                  <Tooltip formatter={(value) => [formatNumber(value), "Records"]} />
                   <Area
                     type="monotone"
                     dataKey="records"
-                    stroke={PALETTE.primary}
+                    stroke="#e11d48"
                     strokeWidth={2}
-                    fill="url(#recGrad)"
-                    name="Records"
+                    fill="url(#dashboard-records)"
                   />
                 </AreaChart>
               </ResponsiveContainer>
-            </Card>
+            ) : (
+              <p className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+                No record activity is available for this dataset.
+              </p>
+            )}
+          </DashboardChartCard>
 
-            <Card title="Status Distribution" subtitle={`${data.statusBreakdown.length} statuses`}>
-              <ResponsiveContainer width="100%" height={280}>
+          {statusBreakdown.length > 0 && (
+            <DashboardChartCard title="Status distribution">
+              <ResponsiveContainer width="100%" height={250}>
                 <PieChart>
                   <Pie
-                    data={data.statusBreakdown}
-                    dataKey="count"
-                    nameKey="status"
+                    data={statusBreakdown}
+                    dataKey="value"
+                    nameKey="name"
                     cx="50%"
-                    cy="50%"
-                    innerRadius={65}
-                    outerRadius={95}
+                    cy="45%"
+                    innerRadius={55}
+                    outerRadius={85}
                     paddingAngle={3}
                     stroke="none"
                   >
-                    <DonutCenterLabel viewBox={{ cx: 0, cy: 0 }} total={0} />
-                    {data.statusBreakdown.map((_, i) => (
-                      <Cell
-                        key={i}
-                        fill={DONUT_COLORS[i % DONUT_COLORS.length]}
-                      />
+                    {statusBreakdown.map((status, index) => (
+                      <Cell key={`${status.name}-${index}`} fill={CHART_COLORS[index % CHART_COLORS.length]} />
                     ))}
                   </Pie>
-                  <Tooltip content={<ChartTooltip />} />
-                  <Legend
-                    verticalAlign="bottom"
-                    iconType="circle"
-                    iconSize={8}
-                    wrapperStyle={{ fontSize: 11, paddingTop: 8 }}
-                  />
-                  <text
-                    x="50%"
-                    y="47%"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    style={{ fontSize: 24, fontWeight: 600, fill: "hsl(var(--foreground))" }}
-                  >
-                    {formatNumber(donutTotal)}
-                  </text>
-                  <text
-                    x="50%"
-                    y="55%"
-                    textAnchor="middle"
-                    dominantBaseline="middle"
-                    style={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                  >
-                    records
-                  </text>
+                  <Tooltip formatter={(value) => [formatNumber(value), "Records"]} />
+                  <Legend verticalAlign="bottom" iconType="circle" iconSize={8} wrapperStyle={{ fontSize: 10 }} />
                 </PieChart>
               </ResponsiveContainer>
-            </Card>
-          </div>
+            </DashboardChartCard>
+          )}
+        </div>
 
-          {/* Row 2: sites + categories ----------------------------------- */}
+        {summaryBreakdowns.length > 0 && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            <Card
-              title="Top Sites"
-              subtitle={`Showing ${topSites.length} of ${data.regionBreakdown.length}`}
-            >
-              <ResponsiveContainer width="100%" height={340}>
-                <BarChart
-                  data={topSites}
-                  layout="vertical"
-                  margin={{ left: 8, right: 24, top: 4, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    horizontal={false}
-                    stroke="hsl(var(--border))"
-                    strokeOpacity={0.6}
-                  />
-                  <XAxis
-                    type="number"
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="region"
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={160}
-                  />
-                  <Tooltip content={<ChartTooltip />} cursor={{ fill: "hsl(var(--accent))", opacity: 0.4 }} />
-                  <Bar dataKey="value" radius={[0, 4, 4, 0]} fill={PALETTE.emerald} name="Records" />
-                </BarChart>
-              </ResponsiveContainer>
-            </Card>
-
-            <Card
-              title="Top Categories"
-              subtitle={`Showing ${topCategories.length} of ${data.categoryBreakdown.length}`}
-            >
-              <ResponsiveContainer width="100%" height={340}>
-                <BarChart
-                  data={topCategories}
-                  layout="vertical"
-                  margin={{ left: 8, right: 24, top: 4, bottom: 0 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    horizontal={false}
-                    stroke="hsl(var(--border))"
-                    strokeOpacity={0.6}
-                  />
-                  <XAxis
-                    type="number"
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="category"
-                    tick={{ fontSize: 10, fill: "hsl(var(--muted-foreground))" }}
-                    tickLine={false}
-                    axisLine={false}
-                    width={200}
-                  />
-                  <Tooltip content={<ChartTooltip />} cursor={{ fill: "hsl(var(--accent))", opacity: 0.4 }} />
-                  <Bar dataKey="value" radius={[0, 4, 4, 0]} fill={PALETTE.primary} name="Records" />
-                </BarChart>
-              </ResponsiveContainer>
-            </Card>
+            {summaryBreakdowns.map((breakdown, index) => (
+              <DashboardChartCard key={breakdown.id} title={breakdown.title}>
+                <ResponsiveContainer width="100%" height={240}>
+                  <BarChart
+                    data={breakdown.data}
+                    layout="vertical"
+                    margin={{ left: 8, right: 20, top: 4, bottom: 0 }}
+                  >
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="hsl(var(--border))" />
+                    <XAxis type="number" tick={{ fontSize: 10 }} tickLine={false} axisLine={false} />
+                    <YAxis
+                      type="category"
+                      dataKey="name"
+                      width={145}
+                      tick={{ fontSize: 10 }}
+                      tickLine={false}
+                      axisLine={false}
+                      tickFormatter={(value) => value.length > 20 ? `${value.slice(0, 20)}…` : value}
+                    />
+                    <Tooltip formatter={(value) => [formatNumber(value), "Records"]} />
+                    <Bar
+                      dataKey="value"
+                      name="Records"
+                      fill={CHART_COLORS[(index + 2) % CHART_COLORS.length]}
+                      radius={[0, 4, 4, 0]}
+                    />
+                  </BarChart>
+                </ResponsiveContainer>
+              </DashboardChartCard>
+            ))}
           </div>
-        </>
-      )}
+        )}
+      </section>
+
+      <div className="flex justify-end">
+        <Link
+          to="/analytics"
+          className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+        >
+          Explore detailed analytics
+        </Link>
+      </div>
     </div>
   );
 }

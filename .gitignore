@@ -45,3 +45,22 @@ SDIP-Server/**/test-upload.csv
 # Local backups
 *.zip
 backup-*/
+
+# Local screenshots, test runs, and generated exports
+/screenshots/
+/e2e-screenshots/
+/test-*.mjs
+/SDIP-Server/test-*.mjs
+/SDIP-Server/test-*.ps1
+/SDIP-Server/test-exports/
+/SDIP-Server/TEST_*.pdf
+/SDIP-Server/TEST_*.xlsx
+/SDIP-Server/INDEPTH_*.pdf
+/SDIP-Server/INDEPTH_*.xlsx
+
+# Local user and dataset artifacts
+/SDIP-Server/data/avatars/
+/SDIP-Server/data/*.backup-*
+/SDIP-Server/data/unassigned.csv
+/SDIP-Server/src/modules/dashboard/site-config.json
+/SDIP-Server/src/modules/dashboard/site-overrides.json
