@@ -29,6 +29,7 @@ function formatDate(value) {
 }
 
 function reportTypeLabel(r) {
+  if (r.report_type_name) return r.report_type_name;
   if (!r.report_type) return "Report";
   return REPORT_TYPE_LABELS[r.report_type] || r.report_type;
 }

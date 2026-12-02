@@ -19,8 +19,8 @@ export type ReminderRecord = {
   updated_at: string
 }
 
-export function listReminders(userId: string): ReminderRecord[] {
-  return db.prepare(`
+export async function listReminders(userId: string): Promise<ReminderRecord[]> {
+  return await db.prepare(`
     SELECT id, user_id, title, notes, repeat_type, due_date, weekday, due_time,
            enabled, completed_at, last_fired_for, created_at, updated_at
     FROM user_reminders
@@ -29,7 +29,7 @@ export function listReminders(userId: string): ReminderRecord[] {
   `).all(userId) as ReminderRecord[]
 }
 
-export function createReminder(input: {
+export async function createReminder(input: {
   userId: string
   title: string
   notes?: string | null
@@ -37,10 +37,10 @@ export function createReminder(input: {
   dueDate?: string | null
   weekday?: number | null
   dueTime: string
-}): ReminderRecord {
+}): Promise<ReminderRecord> {
   const id = randomUUID()
   const now = new Date().toISOString()
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO user_reminders (
       id, user_id, title, notes, repeat_type, due_date, weekday, due_time,
       created_at, updated_at
@@ -59,11 +59,11 @@ export function createReminder(input: {
     dueTime: input.dueTime,
     now,
   })
-  return db.prepare('SELECT * FROM user_reminders WHERE id = ?').get(id) as ReminderRecord
+  return await db.prepare('SELECT * FROM user_reminders WHERE id = ?').get(id) as ReminderRecord
 }
 
-export function setReminderEnabled(userId: string, id: string, enabled: boolean): boolean {
-  const result = db.prepare(`
+export async function setReminderEnabled(userId: string, id: string, enabled: boolean): Promise<boolean> {
+  const result = await db.prepare(`
     UPDATE user_reminders
     SET enabled = ?, updated_at = ?
     WHERE id = ? AND user_id = ? AND completed_at IS NULL
@@ -71,15 +71,15 @@ export function setReminderEnabled(userId: string, id: string, enabled: boolean)
   return result.changes > 0
 }
 
-export function deleteReminder(userId: string, id: string): boolean {
-  const result = db.prepare(
+export async function deleteReminder(userId: string, id: string): Promise<boolean> {
+  const result = await db.prepare(
     'DELETE FROM user_reminders WHERE id = ? AND user_id = ?',
   ).run(id, userId)
   return result.changes > 0
 }
 
-export function listEnabledReminders(): ReminderRecord[] {
-  return db.prepare(`
+export async function listEnabledReminders(): Promise<ReminderRecord[]> {
+  return await db.prepare(`
     SELECT id, user_id, title, notes, repeat_type, due_date, weekday, due_time,
            enabled, completed_at, last_fired_for, created_at, updated_at
     FROM user_reminders
@@ -87,15 +87,15 @@ export function listEnabledReminders(): ReminderRecord[] {
   `).all() as ReminderRecord[]
 }
 
-export function fireReminder(reminder: ReminderRecord, occurrenceDate: string): boolean {
-  const transaction = db.transaction(() => {
+export async function fireReminder(reminder: ReminderRecord, occurrenceDate: string): Promise<boolean> {
+  const transaction = db.transaction(async () => {
     const result = reminder.repeat_type === 'ONCE'
-      ? db.prepare(`
+      ? await db.prepare(`
           UPDATE user_reminders
           SET enabled = 0, completed_at = ?, last_fired_for = ?, updated_at = ?
           WHERE id = ? AND enabled = 1 AND completed_at IS NULL
         `).run(new Date().toISOString(), occurrenceDate, new Date().toISOString(), reminder.id)
-      : db.prepare(`
+      : await db.prepare(`
           UPDATE user_reminders
           SET last_fired_for = ?, updated_at = ?
           WHERE id = ? AND enabled = 1 AND completed_at IS NULL
@@ -104,8 +104,8 @@ export function fireReminder(reminder: ReminderRecord, occurrenceDate: string): 
 
     if (result.changes === 0) return false
 
-    if (isEnabled(reminder.user_id, NOTIFICATION_EVENTS.REMINDER_DUE)) {
-      insertNotification({
+    if (await isEnabled(reminder.user_id, NOTIFICATION_EVENTS.REMINDER_DUE)) {
+      await insertNotification({
         userId: reminder.user_id,
         eventType: NOTIFICATION_EVENTS.REMINDER_DUE,
         title: reminder.title,

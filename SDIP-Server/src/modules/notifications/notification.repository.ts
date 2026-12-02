@@ -13,17 +13,17 @@ import {
 // Notifications
 // ---------------------------------------------------------------------------
 
-export function insertNotification(input: {
+export async function insertNotification(input: {
   userId: string
   eventType: string
   title: string
   body?: string | null
   link?: string | null
-}): Notification {
+}): Promise<Notification> {
   const id = randomUUID()
   const now = new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO notifications
       (id, user_id, event_type, title, body, link, read_at, created_at)
     VALUES
@@ -38,19 +38,19 @@ export function insertNotification(input: {
     createdAt: now,
   })
 
-  const row = db
+  const row = await db
     .prepare(`SELECT * FROM notifications WHERE id = ?`)
     .get(id) as NotificationRow
 
   return toNotification(row)
 }
 
-export function listNotifications(
+export async function listNotifications(
   userId: string,
   limit: number,
   offset: number,
-): Notification[] {
-  const rows = db
+): Promise<Notification[]> {
+  const rows = await db
     .prepare(`
       SELECT * FROM notifications
       WHERE user_id = ?
@@ -62,15 +62,15 @@ export function listNotifications(
   return rows.map(toNotification)
 }
 
-export function countNotifications(userId: string): number {
-  const row = db
+export async function countNotifications(userId: string): Promise<number> {
+  const row = await db
     .prepare(`SELECT COUNT(*) AS c FROM notifications WHERE user_id = ?`)
     .get(userId) as { c: number }
   return row.c
 }
 
-export function countUnread(userId: string): number {
-  const row = db
+export async function countUnread(userId: string): Promise<number> {
+  const row = await db
     .prepare(`
       SELECT COUNT(*) AS c FROM notifications
       WHERE user_id = ? AND read_at IS NULL
@@ -79,8 +79,8 @@ export function countUnread(userId: string): number {
   return row.c
 }
 
-export function markRead(userId: string, id: string): boolean {
-  const result = db
+export async function markRead(userId: string, id: string): Promise<boolean> {
+  const result = await db
     .prepare(`
       UPDATE notifications
       SET read_at = ?
@@ -91,8 +91,8 @@ export function markRead(userId: string, id: string): boolean {
   return result.changes > 0
 }
 
-export function markAllRead(userId: string): number {
-  const result = db
+export async function markAllRead(userId: string): Promise<number> {
+  const result = await db
     .prepare(`
       UPDATE notifications
       SET read_at = ?
@@ -103,16 +103,16 @@ export function markAllRead(userId: string): number {
   return result.changes
 }
 
-export function deleteNotification(userId: string, id: string): boolean {
-  const result = db
+export async function deleteNotification(userId: string, id: string): Promise<boolean> {
+  const result = await db
     .prepare(`DELETE FROM notifications WHERE id = ? AND user_id = ?`)
     .run(id, userId)
 
   return result.changes > 0
 }
 
-export function deleteAllRead(userId: string): number {
-  const result = db
+export async function deleteAllRead(userId: string): Promise<number> {
+  const result = await db
     .prepare(`DELETE FROM notifications WHERE user_id = ? AND read_at IS NOT NULL`)
     .run(userId)
 
@@ -126,8 +126,8 @@ export function deleteAllRead(userId: string): number {
 // getPreferences() fills in the default (enabled=true) for anything missing.
 // ---------------------------------------------------------------------------
 
-export function getPreferences(userId: string): NotificationPreference[] {
-  const rows = db
+export async function getPreferences(userId: string): Promise<NotificationPreference[]> {
+  const rows = await db
     .prepare(`
       SELECT event_type, enabled
       FROM notification_preferences
@@ -147,11 +147,11 @@ export function getPreferences(userId: string): NotificationPreference[] {
   }))
 }
 
-export function isEnabled(
+export async function isEnabled(
   userId: string,
   eventType: NotificationEventType,
-): boolean {
-  const row = db
+): Promise<boolean> {
+  const row = await db
     .prepare(`
       SELECT enabled FROM notification_preferences
       WHERE user_id = ? AND event_type = ?
@@ -161,12 +161,12 @@ export function isEnabled(
   return row ? row.enabled === 1 : true
 }
 
-export function setPreference(
+export async function setPreference(
   userId: string,
   eventType: NotificationEventType,
   enabled: boolean,
-): void {
-  db.prepare(`
+): Promise<void> {
+  await db.prepare(`
     INSERT INTO notification_preferences (user_id, event_type, enabled, updated_at)
     VALUES (@userId, @eventType, @enabled, @updatedAt)
     ON CONFLICT(user_id, event_type)

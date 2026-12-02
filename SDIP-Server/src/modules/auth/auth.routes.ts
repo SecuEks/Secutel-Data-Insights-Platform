@@ -71,7 +71,7 @@ export async function authRoutes(app: FastifyInstance) {
     '/api/auth/me',
     { preHandler: [authenticate] },
     async (request, reply) => {
-      const row = db
+      const row = await db
         .prepare(`
           SELECT id, email, first_name, last_name, role, permissions_override,
                  is_active, deleted_at
@@ -130,7 +130,7 @@ export async function authRoutes(app: FastifyInstance) {
 
     const { email, password } = parsed.data
 
-    const row = db
+    const row = await db
       .prepare(`
         SELECT id, email, first_name, last_name, role,
                is_active, deleted_at, password_hash
@@ -169,12 +169,12 @@ export async function authRoutes(app: FastifyInstance) {
       lastName: user.lastName,
     })
 
-    const { refreshToken, expiresAt } = createSession(user.id, {
+    const { refreshToken, expiresAt } = await createSession(user.id, {
       userAgent: request.headers['user-agent'] ?? null,
       ip: request.ip ?? null,
     })
 
-    recordAudit({
+    await recordAudit({
       userId: user.id,
       action: 'auth.login',
       entityType: 'user',
@@ -199,7 +199,7 @@ export async function authRoutes(app: FastifyInstance) {
       return reply.code(400).send({ error: 'refreshToken is required' })
     }
 
-    const session = findSession(parsed.data.refreshToken)
+    const session = await findSession(parsed.data.refreshToken)
     if (!session) {
       return reply.code(401).send({ error: 'Invalid refresh token' })
     }
@@ -212,7 +212,7 @@ export async function authRoutes(app: FastifyInstance) {
       })
     }
 
-    const row = db
+    const row = await db
       .prepare(`
         SELECT id, email, first_name, last_name, role,
                is_active, deleted_at, password_hash
@@ -234,7 +234,7 @@ export async function authRoutes(app: FastifyInstance) {
       lastName: user.lastName,
     })
 
-    touchSession(session.id)
+    await touchSession(session.id)
 
     return {
       data: {
@@ -249,7 +249,7 @@ export async function authRoutes(app: FastifyInstance) {
   app.post('/api/auth/logout', async (request) => {
     const parsed = refreshSchema.safeParse(request.body)
     if (parsed.success) {
-      revokeSession(parsed.data.refreshToken)
+      await revokeSession(parsed.data.refreshToken)
     }
     return { data: { ok: true } }
   })
@@ -259,7 +259,7 @@ export async function authRoutes(app: FastifyInstance) {
     '/api/auth/logout-everywhere',
     { preHandler: [authenticate] },
     async (request) => {
-      const count = revokeAllUserSessions(request.user.sub)
+      const count = await revokeAllUserSessions(request.user.sub)
       return { data: { ok: true, revoked: count } }
     },
   )
@@ -358,12 +358,12 @@ export async function authRoutes(app: FastifyInstance) {
       }
 
       // 3. Resolve the user — linked subject → email match → create new.
-      let row = findUserByOAuthSubject('microsoft', identity.subject)
+      let row = await findUserByOAuthSubject('microsoft', identity.subject)
 
       if (!row) {
-        const byEmail = findUserByEmail(identity.email)
+        const byEmail = await findUserByEmail(identity.email)
         if (byEmail) {
-          linkOAuthToUser(byEmail.id, 'microsoft', identity.subject)
+          await linkOAuthToUser(byEmail.id, 'microsoft', identity.subject)
           row = byEmail
         }
       }
@@ -373,7 +373,7 @@ export async function authRoutes(app: FastifyInstance) {
       }
 
       if (!row) {
-        row = createOidcUser({
+        row = await createOidcUser({
           email: identity.email,
           firstName: identity.firstName,
           lastName: identity.lastName,
@@ -392,12 +392,12 @@ export async function authRoutes(app: FastifyInstance) {
         lastName: user.lastName,
       })
 
-      const { refreshToken, expiresAt } = createSession(user.id, {
+      const { refreshToken, expiresAt } = await createSession(user.id, {
         userAgent: request.headers['user-agent'] ?? null,
         ip: request.ip ?? null,
       })
 
-      recordAudit({
+      await recordAudit({
         userId: user.id,
         action: 'auth.login.oidc',
         entityType: 'user',

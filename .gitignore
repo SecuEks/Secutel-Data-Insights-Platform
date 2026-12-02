@@ -45,6 +45,7 @@ SDIP-Server/**/test-upload.csv
 # Local backups
 *.zip
 backup-*/
+SDIP-Server/data/sdip-pre-cleanup-backup-*/
 
 # Local screenshots, test runs, and generated exports
 /screenshots/

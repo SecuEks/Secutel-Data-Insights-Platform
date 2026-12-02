@@ -20,7 +20,7 @@ export type ProcessedRecordInput = {
   rawData: Record<string, unknown>
 }
 
-export function replaceProcessedRecordsForFile(
+export async function replaceProcessedRecordsForFile(
   sourceFileId: string,
   records: ProcessedRecordInput[],
 ) {
@@ -67,11 +67,11 @@ export function replaceProcessedRecordsForFile(
   `)
 
   const replace = db.transaction(
-    (items: ProcessedRecordInput[]) => {
-      deleteExisting.run(sourceFileId)
+    async (items: ProcessedRecordInput[]) => {
+      await deleteExisting.run(sourceFileId)
 
       for (const record of items) {
-        insert.run({
+        await insert.run({
           id: record.id,
           datasetId: record.datasetId,
           sourceFileId: record.sourceFileId,
@@ -96,15 +96,15 @@ export function replaceProcessedRecordsForFile(
     },
   )
 
-  replace(records)
+  await replace(records)
 
   return records.length
 }
 
-export function countProcessedRecordsForFile(
+export async function countProcessedRecordsForFile(
   sourceFileId: string,
 ) {
-  const result = db
+  const result = await db
     .prepare(`
       SELECT COUNT(*) AS count
       FROM processed_records

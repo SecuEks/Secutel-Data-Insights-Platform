@@ -84,9 +84,9 @@ export async function dataRoutes(app: FastifyInstance) {
           }
         }
 
-        const finalFile = getDataFileById(uploadedFile.id) ?? uploadedFile
+        const finalFile = await getDataFileById(uploadedFile.id) ?? uploadedFile
 
-        recordAudit({
+        await recordAudit({
           userId: user.sub,
           action: 'data.upload',
           entityType: 'data_file',
@@ -117,7 +117,7 @@ export async function dataRoutes(app: FastifyInstance) {
         const user = request.user
         const isAdmin = user.role === 'SUPER_ADMIN'
 
-        let files = listVisibleDataFiles(user.sub, isAdmin)
+        let files = await listVisibleDataFiles(user.sub, isAdmin)
         if (datasetId) {
           files = files.filter((f: any) => f.dataset_id === datasetId)
         }
@@ -136,16 +136,16 @@ export async function dataRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { fileId } = request.params as { fileId: string }
       try {
-        const storagePath = getDataFileStoragePath(fileId)
+        const storagePath = await getDataFileStoragePath(fileId)
         if (!storagePath) return reply.code(404).send({ error: 'File not found' })
 
-        const fileInfo = getDataFileById(fileId)
-        const deleted = deleteDataFileWithRecords(fileId)
+        const fileInfo = await getDataFileById(fileId)
+        const deleted = await deleteDataFileWithRecords(fileId)
         if (!deleted) return reply.code(404).send({ error: 'File not found' })
 
         try { unlinkSync(storagePath) } catch { /* non-fatal */ }
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'data.delete',
           entityType: 'data_file',

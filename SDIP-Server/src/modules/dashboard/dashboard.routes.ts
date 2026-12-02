@@ -13,7 +13,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
     {
       preHandler: [authenticate, requirePermission(PERMISSIONS.VIEW_REPORTS)],
     },
-    async () => ({ data: getInactivePrioritySites() }),
+    async () => ({ data: await getInactivePrioritySites() }),
   )
 
   app.post(
@@ -27,7 +27,7 @@ export async function dashboardRoutes(app: FastifyInstance) {
           ? (request.body as DashboardFilters)
           : {}
 
-      const data = getDashboardData(body)
+      const data = await getDashboardData(body)
 
       return { data }
     },

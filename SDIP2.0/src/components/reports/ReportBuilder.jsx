@@ -17,12 +17,6 @@ function toArray(value) {
   return [];
 }
 
-const REPORT_TYPES = [
-  { id: "VV_MAINTENANCE", name: "VV Maintenance" },
-  { id: "INACTIVE_CAMERAS", name: "Inactive Cameras" },
-  { id: "CONFIGURATION_ERRORS", name: "Configuration Errors" },
-];
-
 export default function ReportBuilder({
   datasets: datasetsProp = [],
   onGenerated,
@@ -43,12 +37,33 @@ export default function ReportBuilder({
   const [periodTo, setPeriodTo] = useState("");
   const [cleaningMode, setCleaningMode] = useState("CLEAN");
 
+  const [reportTypes, setReportTypes] = useState([]);
+  const [loadingReportTypes, setLoadingReportTypes] = useState(true);
   const [files, setFiles] = useState([]);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [submitting, setSubmitting] = useState("");
 
   const [internalCollapsed, setInternalCollapsed] = useState(false);
   const collapsed = controlledCollapsed === undefined ? internalCollapsed : controlledCollapsed;
+  const selectedReportType = reportTypes.find((type) => type.id === reportType);
+  const isConfiguredFamily = Boolean(selectedReportType?.dynamic);
+
+  useEffect(() => {
+    let cancelled = false;
+    apiRequest("/api/reports/options")
+      .then((json) => {
+        if (cancelled) return;
+        const data = unwrap(json);
+        setReportTypes(Array.isArray(data?.reportTypes) ? data.reportTypes : []);
+      })
+      .catch((err) => {
+        if (!cancelled) toast({ variant: "destructive", title: "Could not load report types", description: err?.message });
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingReportTypes(false);
+      });
+    return () => { cancelled = true; };
+  }, [toast]);
 
   const setCollapsed = (value) => {
     if (onCollapsedChange) onCollapsedChange(value);
@@ -86,8 +101,8 @@ export default function ReportBuilder({
   }, [datasetId, toast]);
 
   const selectedReportTypeName = useMemo(
-    () => REPORT_TYPES.find((t) => t.id === reportType)?.name || "",
-    [reportType],
+    () => selectedReportType?.name || "",
+    [selectedReportType],
   );
 
   const canSubmit = Boolean(
@@ -136,6 +151,16 @@ export default function ReportBuilder({
     }
   };
 
+  const handleReportTypeChange = (nextReportType) => {
+    setReportType(nextReportType);
+    const nextType = reportTypes.find((type) => type.id === nextReportType);
+    if (nextType?.dynamic) {
+      setDatasetId(nextType.datasetId);
+      setFileId("");
+      setSecondaryFileId("");
+    }
+  };
+
   if (collapsed) {
     return (
       <div className="rounded-xl border border-border bg-card px-4 py-3">
@@ -175,15 +200,15 @@ export default function ReportBuilder({
 
         <div>
           <label className="mb-1 block text-xs font-medium text-foreground">Report type <span className="text-destructive">*</span></label>
-          <select value={reportType} onChange={(e) => setReportType(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
-            <option value="">Select report type</option>
-            {REPORT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          <select value={reportType} onChange={(e) => handleReportTypeChange(e.target.value)} disabled={loadingReportTypes} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
+            <option value="">{loadingReportTypes ? "Loading report types…" : "Select report type"}</option>
+            {reportTypes.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
 
         <div>
-          <label className="mb-1 block text-xs font-medium text-foreground">Dataset <span className="text-destructive">*</span></label>
-          <select value={datasetId} onChange={(e) => setDatasetId(e.target.value)} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm">
+          <label className="mb-1 block text-xs font-medium text-foreground">Dataset {isConfiguredFamily ? <span className="text-muted-foreground">(configured for this family)</span> : <span className="text-destructive">*</span>}</label>
+          <select value={datasetId} onChange={(e) => setDatasetId(e.target.value)} disabled={isConfiguredFamily} className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm disabled:opacity-70">
             <option value="">Select dataset</option>
             {datasets.map((d) => <option key={d.id} value={d.id}>{d.name || d.id}</option>)}
           </select>

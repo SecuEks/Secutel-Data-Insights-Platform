@@ -45,7 +45,7 @@ export interface ReportTrendPoint {
 }
 
 export interface ReportTrendSeries {
-  reportType: 'VV_MAINTENANCE' | 'INACTIVE_CAMERAS' | 'CONFIGURATION_ERRORS'
+  reportType: string
   title: string
   measure: string
   points: ReportTrendPoint[]

@@ -297,10 +297,10 @@ type StoredRawRow = {
   raw_data: string
 }
 
-function loadRawRecords(
+async function loadRawRecords(
   datasetId: string,
   fileId: string | undefined | null,
-): RawRecordSet {
+): Promise<RawRecordSet> {
   if (!datasetId) {
     return { headers: [], rows: [] }
   }
@@ -311,19 +311,14 @@ function loadRawRecords(
   const params: unknown[] = [datasetId]
   if (fileId) params.push(fileId)
 
-  let stored: StoredRawRow[]
-  try {
-    stored = db
-      .prepare(
-        `SELECT source_row_number, raw_data
-         FROM processed_records
-         WHERE dataset_id = ? ${fileClause}
-         ORDER BY source_row_number`,
-      )
-      .all(...params) as StoredRawRow[]
-  } catch {
-    return { headers: [], rows: [] }
-  }
+  const stored = await db
+    .prepare(
+      `SELECT source_row_number, raw_data
+       FROM processed_records
+       WHERE dataset_id = ? ${fileClause}
+       ORDER BY source_row_number`,
+    )
+    .all<StoredRawRow>(...params)
 
   if (stored.length === 0) {
     return { headers: [], rows: [] }
@@ -404,8 +399,8 @@ function generateCsv(report: ReportResponse): Buffer {
 // ---------------------------------------------------------------------------
 // CSV — raw only (unfiltered — every source row)
 // ---------------------------------------------------------------------------
-function generateRawCsv(report: ReportResponse): Buffer {
-  const { headers, rows } = loadRawRecords(report.datasetId, report.fileId)
+async function generateRawCsv(report: ReportResponse): Promise<Buffer> {
+  const { headers, rows } = await loadRawRecords(report.datasetId, report.fileId)
   if (rows.length === 0) {
     return Buffer.from('No raw records available for this report.\r\n', 'utf8')
   }
@@ -496,11 +491,11 @@ function addInsightsSheet(
   }
 }
 
-function addRawDataSheet(
+async function addRawDataSheet(
   workbook: ExcelJS.Workbook,
   report: ReportResponse,
-): number {
-  const { headers, rows } = loadRawRecords(report.datasetId, report.fileId)
+): Promise<number> {
+  const { headers, rows } = await loadRawRecords(report.datasetId, report.fileId)
   if (rows.length === 0) return 0
 
   const sheet = workbook.addWorksheet('Raw Data', {
@@ -663,7 +658,7 @@ async function generateXlsx(
 
   // ---- Raw Data sheet (unfiltered — every source row) ----
   if (includeRawData) {
-    addRawDataSheet(workbook, report)
+    await addRawDataSheet(workbook, report)
   }
 
   const arrayBuffer = await workbook.xlsx.writeBuffer()
@@ -743,10 +738,11 @@ function addInsightsSection(
 function addRawDataAppendix(
   document: PdfDoc,
   report: ReportResponse,
+  rawData: RawRecordSet,
   leftMargin: number,
   rightEdge: number,
 ): void {
-  const { headers, rows } = loadRawRecords(report.datasetId, report.fileId)
+  const { headers, rows } = rawData
   if (rows.length === 0) return
 
   document.addPage()
@@ -819,10 +815,14 @@ function addRawDataAppendix(
   }
 }
 
-function generatePdf(
+async function generatePdf(
   report: ReportResponse,
   options: ExportOptions = {},
 ): Promise<Buffer> {
+  const includeRawData = options.includeRawData ?? true
+  const rawData = includeRawData
+    ? await loadRawRecords(report.datasetId, report.fileId)
+    : null
   return new Promise((resolve, reject) => {
     const document = new PDFDocument({
       size: 'A4',
@@ -953,7 +953,7 @@ function generatePdf(
 
     // ---- Raw Data appendix (unfiltered) ----
     if (includeRawData) {
-      addRawDataAppendix(document, report, leftMargin, rightEdge)
+      if (rawData) addRawDataAppendix(document, report, rawData, leftMargin, rightEdge)
     }
 
     // Footer
@@ -993,7 +993,7 @@ export async function exportReport(
       }
     case 'csv-raw':
       return {
-        buffer: generateRawCsv(report),
+        buffer: await generateRawCsv(report),
         filename: buildFilename(report, 'csv-raw'),
         contentType: 'text/csv; charset=utf-8',
       }

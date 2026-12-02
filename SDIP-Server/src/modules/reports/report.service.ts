@@ -4,6 +4,9 @@ import {
   type ReportType,
   type NormalizationRuleSet,
 } from './report-profile.service.js'
+import { applyBusinessRules, applyReportFamilyRules } from './business-rules.js'
+import { getAppSettings } from '../settings/settings.service.js'
+import type { ReportFamily } from '../settings/settings.service.js'
 import { executeReportAnalysis } from './report-analysis.service.js'
 import type {
   CleaningMode,
@@ -12,7 +15,7 @@ import type {
   ReportResponse,
 } from './report.types.js'
 
-type StoredRecord = { raw_data: string }
+type StoredRecord = { raw_data: string; source_file_id?: string | null }
 
 function buildRegionClause(regions: string[] | undefined) {
   const list = (regions ?? []).filter((r): r is string => typeof r === 'string' && r.length > 0)
@@ -40,8 +43,14 @@ function getNumberFromRow(row: Record<string, any>, candidates: string[]): numbe
   return 0;
 }
 
-export function buildReport(
-  reportType: ReportType,
+function isBuiltInReportType(value: string): value is ReportType {
+  return value === 'VV_MAINTENANCE' ||
+    value === 'INACTIVE_CAMERAS' ||
+    value === 'CONFIGURATION_ERRORS'
+}
+
+export async function buildReport(
+  reportType: string,
   datasetId: string,
   fileId: string | undefined,
   cleaningMode: CleaningMode = 'CLEAN',
@@ -49,13 +58,54 @@ export function buildReport(
   periodStart?: string,
   periodEnd?: string,
   secondaryFileId?: string,
-): ReportResponse {
-  const profile = getReportProfile(reportType)
+  familySnapshot?: ReportFamily,
+): Promise<ReportResponse> {
+  const settings = await getAppSettings()
+  const family = familySnapshot?.id === reportType
+    ? familySnapshot
+    : settings.reportFamilies.find((item) => item.id === reportType)
+  if (family && family.datasetId !== datasetId) {
+    throw new Error(`Report family "${family.name}" is configured for a different dataset`)
+  }
+  let profile
+  if (family) {
+    profile = {
+        type: family.id,
+        name: family.name,
+        source: { sheetName: family.sheetName ?? '' },
+        processed: { sheetName: family.sheetName ?? 'Records', fields: [] },
+        analyses: [{
+          id: family.id,
+          name: family.name,
+          dimension: family.groupBy,
+          measure: family.aggregation === 'SUM' ? family.measure ?? family.groupBy : family.groupBy,
+          aggregation: family.aggregation,
+          outputSheet: family.name,
+          outputFields: [family.groupBy, family.measure || 'Count'],
+          visualisations: family.visualisations,
+        }],
+      }
+  } else if (isBuiltInReportType(reportType)) {
+    profile = await getReportProfile(reportType)
+  } else {
+    throw new Error(`Unknown report type: ${reportType}`)
+  }
   const regionFilter = buildRegionClause(filters?.regions)
   const dateClauses: string[] = []
   const dateParams: string[] = []
   if (periodStart) { dateClauses.push('AND record_date >= ?'); dateParams.push(periodStart) }
   if (periodEnd) { dateClauses.push('AND record_date <= ?'); dateParams.push(periodEnd) }
+  const isConfigurationComparison =
+    reportType === 'CONFIGURATION_ERRORS' && Boolean(fileId && secondaryFileId)
+  const warnings: string[] = []
+  if (
+    isConfigurationComparison &&
+    (filters?.regions?.length || periodStart || periodEnd)
+  ) {
+    warnings.push(
+      'Date and region filters are not applied to Configuration Errors summary comparisons; choose the appropriate source files instead.',
+    )
+  }
 
   let records: Record<string, unknown>[] = []
 
@@ -66,11 +116,23 @@ export function buildReport(
     const dimKey = primaryAnalysis.dimension
     const measureKey = primaryAnalysis.measure
 
-    const storedA = db.prepare(`SELECT raw_data FROM processed_records WHERE dataset_id = ? AND source_file_id = ?`).all(datasetId, fileId) as StoredRecord[]
-    const rowsA = storedA.map(r => JSON.parse(r.raw_data))
+    const storedA = await db.prepare(`
+      SELECT raw_data FROM processed_records
+      WHERE dataset_id = ? AND source_file_id = ?
+    `).all(datasetId, fileId) as StoredRecord[]
+    const rowsA = applyBusinessRules(
+      storedA.map((row) => ({ datasetId, fileId, record: JSON.parse(row.raw_data) as Record<string, unknown> })),
+      settings.customRules,
+    ).map(({ record }) => record)
 
-    const storedB = db.prepare(`SELECT raw_data FROM processed_records WHERE dataset_id = ? AND source_file_id = ?`).all(datasetId, secondaryFileId) as StoredRecord[]
-    const rowsB = storedB.map(r => JSON.parse(r.raw_data))
+    const storedB = await db.prepare(`
+      SELECT raw_data FROM processed_records
+      WHERE dataset_id = ? AND source_file_id = ?
+    `).all(datasetId, secondaryFileId) as StoredRecord[]
+    const rowsB = applyBusinessRules(
+      storedB.map((row) => ({ datasetId, fileId: secondaryFileId, record: JSON.parse(row.raw_data) as Record<string, unknown> })),
+      settings.customRules,
+    ).map(({ record }) => record)
 
     const map = new Map<string, { value: number, secondaryValue: number }>()
 
@@ -105,11 +167,34 @@ export function buildReport(
     if (regionFilter.params.length > 0) baseParams.push(...regionFilter.params)
     if (dateParams.length > 0) baseParams.push(...dateParams)
 
-    const storedRecords = db.prepare(`
-      SELECT raw_data FROM processed_records WHERE dataset_id = ? ${fileClause} ${regionFilter.clause} ${dateClauses.join(' ')} ORDER BY source_row_number
+    const storedRecords = await db.prepare(`
+      SELECT raw_data, source_file_id FROM processed_records WHERE dataset_id = ? ${fileClause} ${regionFilter.clause} ${dateClauses.join(' ')} ORDER BY source_row_number
     `).all(...baseParams) as StoredRecord[]
 
-    records = storedRecords.map(r => JSON.parse(r.raw_data))
+    records = applyBusinessRules(
+      storedRecords.map((row) => ({
+        datasetId,
+        fileId: row.source_file_id ?? null,
+        record: JSON.parse(row.raw_data) as Record<string, unknown>,
+      })),
+      settings.customRules,
+    ).map(({ record }) => record).filter((record) =>
+      !family?.sheetName || record.sourceSheet === family.sheetName,
+    )
+  }
+  if (family) records = applyReportFamilyRules(records, family.rules)
+  if (family?.aggregation === 'SUM' && family.measure) {
+    const measureField = family.measure
+    const hasInvalidMeasure = records.some((record) => {
+      const value = record[measureField]
+      return value !== null &&
+        value !== undefined &&
+        String(value).trim() !== '' &&
+        !Number.isFinite(Number(value))
+    })
+    if (hasInvalidMeasure) {
+      throw new Error(`Report family "${family.name}" cannot sum non-numeric values in "${measureField}"`)
+    }
   }
 
   const rangeFileClause = fileId
@@ -124,14 +209,22 @@ export function buildReport(
       rangeParams.push(secondaryFileId)
     }
   }
-  if (regionFilter.params.length > 0) rangeParams.push(...regionFilter.params)
-  if (dateParams.length > 0) rangeParams.push(...dateParams)
+  const rangeRegionFilter = isConfigurationComparison
+    ? { clause: '', params: [] as string[] }
+    : regionFilter
+  const rangeDateClauses = isConfigurationComparison ? [] : dateClauses
+  const familySheetClause = family?.sheetName
+    ? `AND raw_data::jsonb ->> 'sourceSheet' = ?`
+    : ''
+  if (rangeRegionFilter.params.length > 0) rangeParams.push(...rangeRegionFilter.params)
+  if (rangeDateClauses.length > 0) rangeParams.push(...dateParams)
+  if (family?.sheetName) rangeParams.push(family.sheetName)
 
-  const range = db.prepare(`
+  const range = await db.prepare(`
       SELECT MIN(record_date) AS min_date, MAX(record_date) AS max_date
       FROM processed_records
-      WHERE dataset_id = ? ${rangeFileClause} ${regionFilter.clause}
-        AND record_date IS NOT NULL ${dateClauses.join(' ')}
+      WHERE dataset_id = ? ${rangeFileClause} ${rangeRegionFilter.clause}
+        AND record_date IS NOT NULL ${rangeDateClauses.join(' ')} ${familySheetClause}
   `).get(...rangeParams) as any
 
   const analyses: ReportAnalysisResponse[] = profile.analyses.map((analysis) => {
@@ -169,7 +262,6 @@ export function buildReport(
     }
   })
 
-  const warnings: string[] = []
   for (const analysis of analyses) {
     if (analysis.rows.length === 0 && records.length > 0) {
       warnings.push(`Analysis "${analysis.analysisName}" produced no results. Check column mappings.`)
@@ -186,8 +278,8 @@ export function buildReport(
     fileId: fileId || '',
     sourceRecords: records.length,
     cleaningMode,
-    periodStart: range?.min_date ?? periodStart ?? null,
-    periodEnd: range?.max_date ?? periodEnd ?? null,
+    periodStart: range?.min_date ?? (isConfigurationComparison ? null : periodStart ?? null),
+    periodEnd: range?.max_date ?? (isConfigurationComparison ? null : periodEnd ?? null),
     analyses,
     warnings,
     insights, // <-- ADDED
@@ -196,7 +288,7 @@ export function buildReport(
 }
 
 // ADDED: Insight Generator
-function generateInsights(reportType: ReportType, analyses: ReportAnalysisResponse[]): string[] {
+function generateInsights(reportType: string, analyses: ReportAnalysisResponse[]): string[] {
   const insights: string[] = []
   const primary = analyses[0]
 
@@ -257,9 +349,9 @@ function generateInsights(reportType: ReportType, analyses: ReportAnalysisRespon
   return insights
 }
 
-export function listRegionsForDataset(datasetId: string): string[] {
+export async function listRegionsForDataset(datasetId: string): Promise<string[]> {
   if (!datasetId) return []
-  const rows = db.prepare(`
+  const rows = await db.prepare(`
       SELECT DISTINCT sr.region AS region FROM processed_records pr
       INNER JOIN site_regions sr ON sr.site_name = pr.region
       WHERE pr.dataset_id = ? AND sr.region IS NOT NULL AND sr.region != '' AND LOWER(sr.region) != 'unassigned'

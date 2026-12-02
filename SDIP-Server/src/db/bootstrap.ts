@@ -12,10 +12,10 @@ import { ensureSeed } from './seed.js'
  * Never destructive: no DROP, no DELETE, no UPDATE that clobbers
  * user-authored data.
  */
-export function bootstrapDatabase() {
+export async function bootstrapDatabase() {
   console.log('[bootstrap] Ensuring schema...')
-  ensureSchema()
+  await ensureSchema()
   console.log('[bootstrap] Ensuring seed data...')
-  ensureSeed()
+  await ensureSeed()
   console.log('[bootstrap] Database ready.')
 }

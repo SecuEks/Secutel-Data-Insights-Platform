@@ -237,8 +237,8 @@ function AnalysisBlock({ analysis }) {
 
   const total = analysis.total || 0;
   const supports = (v) => analysis.visualisations.includes(v);
-  
-  const showBar = supports("BAR") || supports("COLUMN");
+  const showBar = supports("BAR");
+  const showColumn = supports("COLUMN") && !showBar;
   const showPie = supports("PIE") && !isRealComparison; 
   const showTable = supports("TABLE");
 
@@ -296,6 +296,25 @@ function AnalysisBlock({ analysis }) {
                     radius={[0, 3, 3, 0]} 
                   />
                 )}
+              </BarChart>
+            </ResponsiveContainer>
+          </ChartBlock>
+        )}
+
+        {showColumn && (
+          <ChartBlock
+            title={isRealComparison ? "Error Comparison (Current vs Previous)" : `Top categories — ${analysis.dimension}`}
+            className={showPie ? "" : "lg:col-span-2"}
+          >
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={chartData} margin={{ left: 10, right: 20, bottom: 24 }}>
+                <CartesianGrid strokeDasharray="3 3" strokeOpacity={0.3} />
+                <XAxis dataKey="label" tick={{ fontSize: 10 }} angle={-25} textAnchor="end" />
+                <YAxis type="number" tick={{ fontSize: 10 }} />
+                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+                <Legend wrapperStyle={{ fontSize: 11, paddingTop: 10 }} />
+                <Bar dataKey="value" name={isRealComparison ? "Current Week" : "Report period count"} fill={C1} />
+                {isRealComparison && <Bar dataKey="secondaryValue" name="Previous Week" fill={C2} />}
               </BarChart>
             </ResponsiveContainer>
           </ChartBlock>

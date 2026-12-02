@@ -1,7 +1,7 @@
 import { db } from '../../db/client.js'
 import { buildReport } from '../reports/report.service.js'
 import type { CleaningMode, ReportFilters } from '../reports/report.types.js'
-import type { ReportType } from '../reports/report-profile.service.js'
+import { getAppSettings, type ReportFamily } from '../settings/settings.service.js'
 import type {
   DashboardFilters,
   DashboardTrendPeriod,
@@ -17,7 +17,7 @@ export interface InactivePrioritySite {
 }
 
 const REPORTS: Array<{
-  type: ReportType
+  type: string
   title: string
   measure: string
 }> = [
@@ -28,7 +28,8 @@ const REPORTS: Array<{
 
 type StoredReport = {
   file_id: string
-  report_type: ReportType | null
+  report_type: string | null
+  report_family_config: string | null
   dataset_id: string
   secondary_file_id: string | null
   filters: string | null
@@ -113,7 +114,7 @@ function getChange(
   return { change, changePercent, direction }
 }
 
-function loadReportSources(filters: DashboardFilters): StoredReport[] {
+async function loadReportSources(filters: DashboardFilters): Promise<StoredReport[]> {
   const datasetIds = (filters.datasetIds ?? []).filter(
     (id): id is string => typeof id === 'string' && id.trim().length > 0,
   )
@@ -126,18 +127,19 @@ function loadReportSources(filters: DashboardFilters): StoredReport[] {
     })
   }
 
-  return db.prepare(`
+  return await db.prepare(`
     WITH latest_report AS (
       SELECT
-        r.file_id, r.report_type, r.secondary_file_id, r.filters,
+        r.file_id, r.report_type, r.report_family_config, r.secondary_file_id, r.filters,
         r.cleaning_mode, r.created_at,
         ROW_NUMBER() OVER (PARTITION BY r.file_id ORDER BY r.created_at DESC) AS rn
       FROM reports r
       WHERE r.report_type IN ('VV_MAINTENANCE', 'INACTIVE_CAMERAS', 'CONFIGURATION_ERRORS')
+         OR r.report_family_config IS NOT NULL
     )
     SELECT
       df.id AS file_id, df.dataset_id, df.filename, df.uploaded_at,
-      d.name AS dataset_name, lr.report_type, lr.secondary_file_id,
+      d.name AS dataset_name, lr.report_type, lr.report_family_config, lr.secondary_file_id,
       lr.filters, lr.cleaning_mode, COALESCE(lr.created_at, '') AS created_at
     FROM data_files df
     INNER JOIN datasets d ON d.id = df.dataset_id
@@ -147,7 +149,7 @@ function loadReportSources(filters: DashboardFilters): StoredReport[] {
   `).all(params) as StoredReport[]
 }
 
-function inferReportType(report: StoredReport): ReportType | null {
+function inferReportType(report: StoredReport): string | null {
   if (report.report_type) return report.report_type
   const source = `${report.dataset_name} ${report.filename}`.toLowerCase()
   if (/vv[\s_-]*maintenance/.test(source)) return 'VV_MAINTENANCE'
@@ -156,37 +158,70 @@ function inferReportType(report: StoredReport): ReportType | null {
   return null
 }
 
-export function getReportTrends(
+export async function getReportTrends(
   filters: DashboardFilters = {},
   period: DashboardTrendPeriod = 'monthly',
-): ReportTrendSeries[] {
+): Promise<ReportTrendSeries[]> {
   const selectedPeriod: DashboardTrendPeriod =
     period === 'quarterly' || period === 'yearly' ? period : 'monthly'
-  const candidates = new Map<ReportType, Map<number, Map<string, StoredReport>>>()
-  const latestBucketByReport = new Map<ReportType, number>()
+  const settings = await getAppSettings()
+  const configuredFamilies = new Map(settings.reportFamilies.map((family) => [family.id, family]))
+  const metadata = new Map(REPORTS.map(({ type, title, measure }) => [type, { title, measure }]))
+  for (const family of settings.reportFamilies.filter((item) => item.enabled)) {
+    metadata.set(family.id, {
+      title: family.name,
+      measure: family.aggregation === 'SUM' ? `Sum of ${family.measure}` : 'Records',
+    })
+  }
 
-  for (const report of loadReportSources(filters)) {
-    const type = inferReportType(report)
-    if (!type) continue
-    const index = bucketIndex(report.uploaded_at, selectedPeriod)
+  const candidates = new Map<string, Map<number, Map<string, StoredReport>>>()
+  const latestBucketByReport = new Map<string, number>()
+
+  for (const source of await loadReportSources(filters)) {
+    const familySnapshot = source.report_family_config
+      ? JSON.parse(source.report_family_config) as ReportFamily
+      : undefined
+    const types = new Set<string>()
+    const inferredType = inferReportType(source)
+    if (inferredType) types.add(inferredType)
+    for (const family of settings.reportFamilies) {
+      if (family.enabled && family.datasetId === source.dataset_id) types.add(family.id)
+    }
+    if (familySnapshot?.id) types.add(familySnapshot.id)
+
+    const index = bucketIndex(source.uploaded_at, selectedPeriod)
     if (index === null) continue
 
-    const reportBuckets = candidates.get(type) ?? new Map()
-    const datasetFiles = reportBuckets.get(index) ?? new Map()
-    const existing = datasetFiles.get(report.dataset_id)
-    if (!existing || report.uploaded_at > existing.uploaded_at) {
-      datasetFiles.set(report.dataset_id, report)
-    }
-    reportBuckets.set(index, datasetFiles)
-    candidates.set(type, reportBuckets)
+    for (const type of types) {
+      const family = familySnapshot?.id === type
+        ? familySnapshot
+        : configuredFamilies.get(type)
+      if (family) {
+        metadata.set(type, {
+          title: family.name,
+          measure: family.aggregation === 'SUM' ? `Sum of ${family.measure}` : 'Records',
+        })
+      }
+      const report = type === source.report_type || !family
+        ? source
+        : { ...source, report_type: type, report_family_config: JSON.stringify(family) }
+      const reportBuckets = candidates.get(type) ?? new Map()
+      const datasetFiles = reportBuckets.get(index) ?? new Map()
+      const existing = datasetFiles.get(report.dataset_id)
+      if (!existing || report.uploaded_at > existing.uploaded_at) {
+        datasetFiles.set(report.dataset_id, report)
+      }
+      reportBuckets.set(index, datasetFiles)
+      candidates.set(type, reportBuckets)
 
-    const latestBucket = latestBucketByReport.get(type)
-    if (latestBucket === undefined || index > latestBucket) {
-      latestBucketByReport.set(type, index)
+      const latestBucket = latestBucketByReport.get(type)
+      if (latestBucket === undefined || index > latestBucket) {
+        latestBucketByReport.set(type, index)
+      }
     }
   }
 
-  const valuesByReport = new Map<ReportType, Map<number, Map<string, number>>>()
+  const valuesByReport = new Map<string, Map<number, Map<string, number>>>()
   for (const [type, buckets] of candidates) {
     const latestBucket = latestBucketByReport.get(type)
     if (latestBucket === undefined) continue
@@ -194,12 +229,19 @@ export function getReportTrends(
     for (const [index, datasetFiles] of buckets) {
       if (index < latestBucket - 11) continue
       for (const report of datasetFiles.values()) {
-        const result = buildReport(
+        const familySnapshot = report.report_family_config
+          ? JSON.parse(report.report_family_config) as ReportFamily
+          : undefined
+        const result = await buildReport(
           type,
           report.dataset_id,
           report.file_id,
           report.cleaning_mode ?? 'CLEAN',
           applyDashboardRegions(parseStoredFilters(report.filters), filters.regions),
+          undefined,
+          undefined,
+          report.secondary_file_id ?? undefined,
+          familySnapshot,
         )
         const value = Number(result.analyses[0]?.total ?? 0)
         const values = valuesByReport.get(type) ?? new Map()
@@ -211,7 +253,7 @@ export function getReportTrends(
     }
   }
 
-  return REPORTS.map(({ type, title, measure }) => {
+  return [...metadata.entries()].map(([type, { title, measure }]) => {
     const buckets = valuesByReport.get(type)
     const latestBucket = latestBucketByReport.get(type)
     if (!buckets || latestBucket === undefined) {
@@ -297,25 +339,25 @@ function parseSourceDate(value: string | null): Date | null {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-function selectedSites(filters: DashboardFilters): Set<string> | null {
+async function selectedSites(filters: DashboardFilters): Promise<Set<string> | null> {
   const sites = (filters.sites ?? []).filter((site) => site.trim().length > 0)
   if (sites.length > 0) return new Set(sites)
 
   const regions = (filters.regions ?? []).filter((region) => region.trim().length > 0)
   if (regions.length === 0) return null
   const placeholders = regions.map(() => '?').join(', ')
-  const rows = db.prepare(`
+  const rows = await db.prepare(`
     SELECT site_name FROM site_regions WHERE region IN (${placeholders})
   `).all(...regions) as Array<{ site_name: string }>
   return new Set(rows.map((row) => row.site_name))
 }
 
-export function getInactivePrioritySites(
+export async function getInactivePrioritySites(
   filters: DashboardFilters = {},
   now = new Date(),
-): InactivePrioritySite[] {
+): Promise<InactivePrioritySite[]> {
   const latestFiles = new Map<string, StoredReport>()
-  for (const file of loadReportSources(filters)) {
+  for (const file of await loadReportSources(filters)) {
     if (inferReportType(file) !== 'INACTIVE_CAMERAS') continue
     const current = latestFiles.get(file.dataset_id)
     if (!current || file.uploaded_at > current.uploaded_at) {
@@ -323,7 +365,7 @@ export function getInactivePrioritySites(
     }
   }
 
-  const sites = selectedSites(filters)
+  const sites = await selectedSites(filters)
   const owners = new Set(
     (filters.owners ?? []).filter((owner) => owner.trim().length > 0),
   )
@@ -331,7 +373,7 @@ export function getInactivePrioritySites(
   const grouped = new Map<string, { count: number; oldest: Date }>()
 
   for (const file of latestFiles.values()) {
-    const records = db.prepare(`
+    const records = await db.prepare(`
       SELECT raw_data, record_date FROM processed_records
       WHERE dataset_id = ? AND source_file_id = ?
     `).all(file.dataset_id, file.file_id) as Array<{

@@ -31,6 +31,6 @@ export const auditService = new AuditService()
  * Fire-and-forget audit log. Never throws — any failure is swallowed.
  * Call this from any route handler where you want an event recorded.
  */
-export function recordAudit(input: AuditLogInput): void {
-  void auditService.record(input)
+export function recordAudit(input: AuditLogInput): Promise<void> {
+  return auditService.record(input)
 }

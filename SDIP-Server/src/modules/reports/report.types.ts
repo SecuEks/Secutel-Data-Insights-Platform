@@ -1,5 +1,3 @@
-import type { ReportType } from './report-profile.service.js'
-
 export type ReportNormalizationStats = {
   applied: boolean
   field: string | null
@@ -33,7 +31,7 @@ export type ReportFilters = {
 }
 
 export type ReportResponse = {
-  reportType: ReportType
+  reportType: string
   reportName: string
   datasetId: string
   fileId: string

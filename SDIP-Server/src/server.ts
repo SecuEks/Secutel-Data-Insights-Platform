@@ -5,7 +5,7 @@ import { startNotificationScheduler } from './modules/notifications/notification
 
 // Make sure tables exist and seed/backfills have run BEFORE Fastify
 // starts registering routes (some routes touch the DB at setup time).
-bootstrapDatabase()
+await bootstrapDatabase()
 
 const app = await buildApp()
 const stopNotificationScheduler = startNotificationScheduler()

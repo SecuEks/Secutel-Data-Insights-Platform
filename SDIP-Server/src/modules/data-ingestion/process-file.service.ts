@@ -28,7 +28,7 @@ import {
 export async function processFile(
   fileId: string,
 ) {
-  const file = getDataFileById(fileId)
+  const file = await getDataFileById(fileId)
 
   if (!file) {
     throw new Error(
@@ -53,7 +53,7 @@ export async function processFile(
   const processingStartedAt =
     new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     UPDATE data_files
     SET
       status = 'PROCESSING',
@@ -117,12 +117,12 @@ export async function processFile(
       })
 
     const processedCount =
-      replaceProcessedRecordsForFile(
+      await replaceProcessedRecordsForFile(
         file.id,
         databaseRecords,
       )
 
-    db.prepare(`
+    await db.prepare(`
       UPDATE data_files
       SET
         status = 'PROCESSED',
@@ -171,7 +171,7 @@ export async function processFile(
         ? error.message
         : 'Unknown processing error'
 
-    db.prepare(`
+    await db.prepare(`
       UPDATE data_files
       SET
         status = 'FAILED',

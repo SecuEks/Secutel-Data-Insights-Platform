@@ -158,7 +158,7 @@ export async function saveUploadedFileBuffer(
   const now = new Date()
   const visibleAt = new Date(now.getTime() + FILE_VISIBILITY_DELAY_MINUTES * 60 * 1000).toISOString()
 
-  const dataFile = createDataFile({
+  const dataFile = await createDataFile({
     id,
     datasetId,
     filename: finalFilename,

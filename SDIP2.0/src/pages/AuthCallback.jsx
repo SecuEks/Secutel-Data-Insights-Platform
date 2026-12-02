@@ -6,7 +6,7 @@ import SecutelLogo from "@/components/sdip/SecutelLogo";
 import { setSession } from "@/api/apiClient";
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:4000";
+  import.meta.env.VITE_API_BASE_URL || "";
 
 /**
  * Landing page for the Microsoft OIDC redirect.

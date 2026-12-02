@@ -160,8 +160,10 @@ const BASE_PROFILES: Record<ReportType, ReportProfile> = {
   },
 }
 
-export function getReportProfile(type: ReportType): ReportProfile {
-  const baseProfile = BASE_PROFILES[type]
+export async function getReportProfile(type: ReportType): Promise<ReportProfile> {
+  const baseProfile = Object.prototype.hasOwnProperty.call(BASE_PROFILES, type)
+    ? BASE_PROFILES[type as keyof typeof BASE_PROFILES]
+    : undefined
   if (!baseProfile) throw new Error(`Unknown report type: ${type}`)
 
   const profile: ReportProfile = {
@@ -174,7 +176,7 @@ export function getReportProfile(type: ReportType): ReportProfile {
     })),
   }
 
-  const settings = getAppSettings()
+  const settings = await getAppSettings()
   const vvAnalysis = profile.analyses.find((analysis) => analysis.id === 'ERROR_TYPES')
   const inactiveSiteAnalysis = profile.analyses.find((analysis) => analysis.id === 'TOP_SITES')
   const inactiveOwnerAnalysis = profile.analyses.find((analysis) => analysis.id === 'OWNER_TOTALS')
@@ -198,6 +200,8 @@ export function getReportProfile(type: ReportType): ReportProfile {
   return profile
 }
 
-export function listReportProfiles(): ReportProfile[] {
-  return (Object.keys(BASE_PROFILES) as ReportType[]).map(getReportProfile)
+export async function listReportProfiles(): Promise<ReportProfile[]> {
+  return Promise.all(
+    (Object.keys(BASE_PROFILES) as Array<keyof typeof BASE_PROFILES>).map(getReportProfile),
+  )
 }

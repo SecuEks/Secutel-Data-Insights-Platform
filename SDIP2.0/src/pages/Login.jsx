@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/AuthContext";
 
 const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:4000";
+  import.meta.env.VITE_API_BASE_URL || "";
 
 // "password" (default) → password form only
 // "both"               → password form + Microsoft button

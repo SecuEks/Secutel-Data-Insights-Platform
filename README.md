@@ -2,7 +2,7 @@
 
 Secutel Data Insight Platform (SDIP) is a data ingestion, analytics, dashboard and reporting application for security-telemetry exports from Visual Monitor. The repository contains two applications:
 
-- [`SDIP-Server`](SDIP-Server/README.md) — Fastify + TypeScript API with SQLite persistence.
+- [`SDIP-Server`](SDIP-Server/README.md) — Fastify + TypeScript API with PostgreSQL persistence.
 - [`SDIP2.0`](SDIP2.0/README.md) — React + Vite frontend for the SDIP workspace.
 
 See [PRD.md](PRD.md) for the product purpose, current capability boundaries, target system design, greenfield build sequence, proposed pilot scope, acceptance criteria, milestones, and delivery assumptions.
@@ -22,14 +22,14 @@ The main end-to-end path is working and verified:
 7. Preview, save, reopen from history, and export as PDF / Excel / CSV.
 8. Explore a dataset-scoped dashboard.
 
-The application is production-shaped for a single-tenant internal deployment. Authentication, migrations, deployment storage and observability remain as future work — see **Known Limitations** below.
+The API uses PostgreSQL at runtime; SQLite is an optional one-time import source. A disposable local PostgreSQL database was used to verify login/refresh/logout, protected API routes, CSV ingestion, dashboard data, report generation/rebuild/exports, and browser login/navigation. The configured local PostgreSQL database was not modified by those tests.
 
 ### Verified locally
 
-- Backend `npm run typecheck` and `npm run build`: pass.
-- Backend smoke test: **35/35 assertions pass** across health, auth, discovery, report data correctness, exports, error handling, preview-only and delete. Run with `node scripts/smoke.mjs` (server must be running).
-- Frontend `npm run build`: pass, with Vite chunk-size and config-loader warnings.
-- Frontend `npm run lint` and `npm run typecheck`: still fail on pre-existing Base44 legacy code paths.
+- Backend unit tests, `npm run typecheck`, and `npm run build`: pass.
+- Isolated PostgreSQL + browser E2E: 24 checks passed.
+- Frontend `npm run build` and `npm run lint`: pass; Vite reports a large JavaScript chunk.
+- Frontend `npm run typecheck`: still reports legacy JavaScript/JSX typing errors.
 
 ---
 
@@ -46,8 +46,10 @@ The application is production-shaped for a single-tenant internal deployment. Au
 - Idempotent re-upload: prior rows for the same file are removed before new rows are inserted.
 
 ### Reports
-- Two report types wired end-to-end: **VV Maintenance** and **Inactive Cameras**.
-- Profile-driven: each type declares its analyses, dimensions, aggregation, filters and exclusions in `report-profile.service.ts`.
+- Built-in report types include **VV Maintenance**, **Inactive Cameras**, and **Configuration Errors**.
+- Admins can add reusable report families under Settings by naming the family, selecting a processed dataset/worksheet and focus columns, choosing COUNT or SUM, adding include/exclude rules, and selecting table/chart output.
+- Active families are loaded dynamically in the Report Builder and included in report history, exports, and dashboard report trends; saved reports retain the exact family configuration used to generate them.
+- Built-in report behavior remains profile-driven in `report-profile.service.ts`; custom families use validated declarative configuration rather than executable code.
 - **Cleaned / Raw** cleaning modes: cleaned collapses raw values into canonical categories via ordered regex rulesets; raw preserves the source values.
 - **Auto-computed reporting period** from the source records' min/max dates.
 - **Exclusion rules** — e.g. Inactive Cameras drops rows whose `Device_Name` matches `/CCTV/i`.
@@ -61,12 +63,12 @@ The application is production-shaped for a single-tenant internal deployment. Au
 - **CSV** — plain tabular data.
 
 ### Report history
-- Cold rebuild: `GET /api/reports/:id/model` re-runs `buildReport()` on demand using the stored `report_type + dataset_id + file_id`, so old reports reopen exactly as generated.
+- Cold rebuild: `GET /api/reports/:id/model` re-runs `buildReport()` on demand using the stored source and configuration, so old reports reopen with the family rules used when generated.
 - Delete removes the row (204 No Content).
 
 ### Dashboard
 - Dataset-scoped view — pick a dataset or "All datasets".
-- At-a-glance trend cards and graphs for **VV Maintenance**, **Inactive Cameras**, and **Configuration Errors**.
+- At-a-glance trend cards and graphs for built-in reports and configured report families.
 - Trend interval selector defaults to **Monthly**, with Quarterly and Yearly options; each interval shows the latest saved report for each dataset and its change versus the immediately previous interval.
 - Report trend history is rebuilt from saved report definitions and their uploaded source files. A trend starts once a report has been generated and saved; missing periods are shown as gaps rather than zero values.
 - KPIs: total records, open errors, distinct categories, distinct sites, and owners.
@@ -77,8 +79,8 @@ The application is production-shaped for a single-tenant internal deployment. Au
 
 ### Platform
 - Fastify API with health check, CORS, JWT-compatible auth, role-based permissions.
-- SQLite schema covering users, datasets, files, processed records, reports, invitations, audit logs, system settings.
-- Local development login for the seeded super administrator.
+- PostgreSQL schema covering users, datasets, files, processed records, reports, invitations, audit logs, settings, notifications and integrations.
+- Password login with access/refresh tokens and optional Microsoft OIDC.
 - Role-gated frontend routes for dashboard, uploads, data library, data sources, analytics, reports, users, audit, settings and access management.
 
 ---
@@ -89,10 +91,10 @@ The application is production-shaped for a single-tenant internal deployment. Au
 The dashboard's "Categories" KPI counts **raw** values from `processed_records.category`. Report generation applies normalization rules at read time. As a result, a VV dataset can show ~700 distinct categories on the dashboard while the same dataset's report shows 16 canonical categories. This is intentional — raw data is preserved — but the dashboard currently presents the raw count. Future work: normalize dashboard counts per dataset report type (requires adding `report_type` to the `datasets` table).
 
 ### Authentication
-Local development login uses a fixed token and is disabled only when `NODE_ENV=production`. Microsoft OAuth/OIDC, MFA/OTP and company-domain restriction remain unimplemented.
+Authentication uses account passwords and JWT access/refresh tokens. Microsoft OIDC is optional and requires tenant/client configuration. Self-service password reset, MFA/OTP, and company-domain restriction are not implemented; contact an administrator to reset a password. Do not use the initial seed password in production.
 
 ### Database
-`schema.ts` and `seed.ts` are executable scripts run manually. There is no `npm run migrate` and no automatic bootstrap on startup.
+The backend uses PostgreSQL. `SDIP-Server` documents the local `DATABASE_URL` setup and provides `npm run migrate:sqlite` to import the existing SQLite database into an empty local `sdip` database on port 5432. The importer leaves the SQLite source untouched and refuses to merge into populated target tables. Do not commit credentials, the local database, or uploaded files.
 
 ### Background jobs
 `generate-report.job.ts` and `process-files.job.ts` are empty placeholders. Processing runs synchronously in-request — fine for current file sizes (~25 MB, ~6,500 rows in a few seconds).
@@ -100,14 +102,16 @@ Local development login uses a fixed token and is disabled only when `NODE_ENV=p
 ### File and dataset management
 Uploaded files can be re-uploaded and superseded but cannot be deleted through the UI. Datasets can only be created via the DB seed script.
 
-### Frontend legacy
-The frontend retains Base44-era compatibility shims and unused imports. `npm run lint` and `npm run typecheck` currently fail on these. They do not affect runtime behaviour.
+### Frontend checks
+The frontend production build and lint pass. `npm run typecheck` still reports legacy JavaScript/JSX typing errors; these do not prevent the Vite production build.
 
 ### Testing
-No automated unit or integration tests exist for either package beyond the backend smoke script (`scripts/smoke.mjs`).
+Run backend unit tests with `npm test` from the repository root or `SDIP-Server`. The backend typecheck is `npm --prefix SDIP-Server run typecheck`.
+
+Run the API and browser end-to-end suite with `npm --prefix SDIP-Server run test:e2e:isolated`. It requires a local PostgreSQL role with permission to create databases and the frontend dependencies installed. The suite creates a uniquely named temporary database, starts isolated API and Vite servers on ports 4001 and 5174, checks frontend API references against registered routes, exercises the API and report-family workflow, then removes only its own uploaded files and temporary database. It refuses to run if either test port is occupied or `DATABASE_URL` points to a non-local host. The separately maintained smoke script (`SDIP-Server/scripts/smoke.mjs`) uses the configured database and should not be used as an isolated E2E test.
 
 ### Deployment
-Storage, secrets management, backups, log aggregation and observability are not yet configured.
+See the [Ubuntu VM deployment guide](deploy/ubuntu-vm.md) for a systemd + Nginx setup. Production storage backups, centralized logs, and monitoring still need to be configured by the operator.
 
 ---
 

@@ -7,7 +7,7 @@ export type CreateDatasetInput = {
   createdBy?: string | null
 }
 
-export function listDatasets() {
+export async function listDatasets() {
   return db
     .prepare(`
       SELECT
@@ -25,11 +25,11 @@ export function listDatasets() {
     .all()
 }
 
-export function createDataset(input: CreateDatasetInput) {
+export async function createDataset(input: CreateDatasetInput) {
   const id = randomUUID()
   const now = new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO datasets (
       id,
       name,
@@ -60,7 +60,7 @@ export function createDataset(input: CreateDatasetInput) {
   return getDatasetById(id)
 }
 
-export function getDatasetById(id: string) {
+export async function getDatasetById(id: string) {
   return db
     .prepare(`
       SELECT

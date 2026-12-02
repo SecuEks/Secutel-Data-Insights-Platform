@@ -98,7 +98,7 @@ function buildWhereClause(filters: DashboardFilters) {
 
   if (years.length > 0) {
     conditions.push(
-      `CAST(strftime('%Y', pr.record_date) AS INTEGER) IN (${years
+      `CAST(substring(pr.record_date from '^[0-9]{4}') AS INTEGER) IN (${years
         .map((_, i) => `@year${i}`)
         .join(', ')})`,
     )
@@ -109,7 +109,7 @@ function buildWhereClause(filters: DashboardFilters) {
 
   if (months.length > 0) {
     conditions.push(
-      `CAST(strftime('%m', pr.record_date) AS INTEGER) IN (${months
+      `CAST(substring(pr.record_date from '^[0-9]{4}-([0-9]{2})') AS INTEGER) IN (${months
         .map((_, i) => `@month${i}`)
         .join(', ')})`,
     )
@@ -133,15 +133,15 @@ function buildWhereClause(filters: DashboardFilters) {
   }
 }
 
-export function getDashboardData(
+export async function getDashboardData(
   filters: DashboardFilters = {},
-): DashboardResponse {
+): Promise<DashboardResponse> {
   const { where, params } = buildWhereClause(filters)
 
   // -------------------------------------------------------------------------
   // KPIs
   // -------------------------------------------------------------------------
-  const kpis = db
+  const kpis = await db
     .prepare(`
       SELECT
         COUNT(*) AS total_records,
@@ -168,7 +168,7 @@ export function getDashboardData(
   // -------------------------------------------------------------------------
   // Trend
   // -------------------------------------------------------------------------
-  const trend = db
+  const trend = await db
     .prepare(`
       SELECT pr.record_date AS date, COUNT(*) AS records,
              COALESCE(SUM(pr.value), 0) AS value,
@@ -176,13 +176,13 @@ export function getDashboardData(
       FROM processed_records pr ${SITE_JOIN} ${where}
       GROUP BY pr.record_date ORDER BY pr.record_date
     `)
-    .all(params) as TrendPoint[]
+    .all<TrendPoint>(params)
 
   // -------------------------------------------------------------------------
   // Dynamic Top 10 Breakdowns based on Report Profiles
   // -------------------------------------------------------------------------
   const dynamicBreakdowns: DynamicBreakdown[] = []
-  const profiles = listReportProfiles()
+  const profiles = await listReportProfiles()
 
   for (const profile of profiles) {
     for (const analysis of profile.analyses) {
@@ -192,7 +192,7 @@ export function getDashboardData(
       else if (dbCol === 'Owner_Name') dbCol = 'owner'
       else if (dbCol === 'Site_Name') dbCol = 'region'
 
-      const rows = db.prepare(`
+      const rows = await db.prepare(`
         SELECT COALESCE(pr.${dbCol}, 'Unknown') AS name, COUNT(*) AS value
         FROM processed_records pr
         ${SITE_JOIN}
@@ -200,7 +200,7 @@ export function getDashboardData(
         ${where ? 'AND' : 'WHERE'} pr.${dbCol} IS NOT NULL AND TRIM(pr.${dbCol}) <> ''
         GROUP BY pr.${dbCol}
         ORDER BY value DESC LIMIT 10
-      `).all(params) as DashboardPoint[]
+      `).all<DashboardPoint>(params)
 
       if (rows.length > 0) {
         dynamicBreakdowns.push({
@@ -216,26 +216,26 @@ export function getDashboardData(
   // -------------------------------------------------------------------------
   // Standard Breakdowns (Status, Region, Owner, Site)
   // -------------------------------------------------------------------------
-  let statusBreakdown = db
+  let statusBreakdown = await db
     .prepare(`
       SELECT COALESCE(pr.status, 'Unknown') AS name, COUNT(*) AS value
       FROM processed_records pr ${SITE_JOIN} ${where}
       GROUP BY pr.status ORDER BY value DESC LIMIT 10
     `)
-    .all(params) as DashboardPoint[]
+    .all<DashboardPoint>(params)
 
   if (statusBreakdown.length === 1 && statusBreakdown[0]?.name === 'Unknown') {
     statusBreakdown = []
   }
 
-  const rawRegionRows = db
+  const rawRegionRows = await db
     .prepare(`
       SELECT COALESCE(sr.region, 'Unassigned') AS name, COUNT(*) AS value
       FROM processed_records pr ${SITE_JOIN} ${where}
       GROUP BY COALESCE(sr.region, 'Unassigned')
       ORDER BY value DESC LIMIT 10
     `)
-    .all(params) as DashboardPoint[]
+    .all<DashboardPoint>(params)
 
   const hasMappedRegions = rawRegionRows.some((r) => r.name !== 'Unassigned')
   let regionBreakdown = hasMappedRegions
@@ -247,15 +247,15 @@ export function getDashboardData(
   }
 
   // Filter options
-  const years = db
+  const years = await db
     .prepare(`
-      SELECT DISTINCT CAST(strftime('%Y', pr.record_date) AS INTEGER) AS value
+      SELECT DISTINCT CAST(substring(pr.record_date from '^[0-9]{4}') AS INTEGER) AS value
       FROM processed_records pr ${SITE_JOIN}
       WHERE pr.record_date IS NOT NULL ORDER BY value DESC
     `)
     .all() as Array<{ value: number }>
 
-  const siteOptions = db
+  const siteOptions = await db
     .prepare(`
       SELECT DISTINCT pr.region AS site, COALESCE(sr.region, 'Unassigned') AS region
       FROM processed_records pr ${SITE_JOIN}
@@ -264,7 +264,7 @@ export function getDashboardData(
     `)
     .all() as Array<{ site: string; region: string }>
 
-  const ownerOptions = db
+  const ownerOptions = await db
     .prepare(`
       SELECT DISTINCT pr.owner AS value FROM processed_records pr ${SITE_JOIN}
       WHERE pr.owner IS NOT NULL AND TRIM(pr.owner) <> ''
@@ -272,7 +272,7 @@ export function getDashboardData(
     `)
     .all() as Array<{ value: string }>
 
-  const statuses = db
+  const statuses = await db
     .prepare(`
       SELECT DISTINCT pr.status AS value FROM processed_records pr ${SITE_JOIN}
       WHERE pr.status IS NOT NULL AND TRIM(pr.status) <> ''
@@ -316,7 +316,7 @@ export function getDashboardData(
         ? getBreakdownByDimension('Error Type')
         : getBreakdownByDimension('Report'),
     dynamicBreakdowns,
-    reportTrends: getReportTrends(
+    reportTrends: await getReportTrends(
       filters,
       (filters.trendPeriod as DashboardTrendPeriod | undefined) ?? 'monthly',
     ),

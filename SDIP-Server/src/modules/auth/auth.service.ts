@@ -77,16 +77,16 @@ export type SessionRow = {
   revoked_at: string | null
 }
 
-export function createSession(
+export async function createSession(
   userId: string,
   meta: { userAgent?: string | null; ip?: string | null },
-): { refreshToken: string; expiresAt: Date } {
+): Promise<{ refreshToken: string; expiresAt: Date }> {
   const id = randomUUID()
   const refreshToken = generateRefreshToken()
   const now = new Date().toISOString()
   const expiresAt = computeRefreshExpiry()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO user_sessions
       (id, user_id, refresh_token, user_agent, ip_address,
        created_at, last_used_at, expires_at)
@@ -106,10 +106,10 @@ export function createSession(
   return { refreshToken, expiresAt }
 }
 
-export function findSession(
+export async function findSession(
   refreshToken: string,
-): SessionRow | null {
-  const row = db
+): Promise<SessionRow | null> {
+  const row = await db
     .prepare(`
       SELECT id, user_id, refresh_token, expires_at, revoked_at
       FROM user_sessions
@@ -120,14 +120,14 @@ export function findSession(
   return row ?? null
 }
 
-export function touchSession(id: string): void {
-  db.prepare(
+export async function touchSession(id: string): Promise<void> {
+  await db.prepare(
     `UPDATE user_sessions SET last_used_at = ? WHERE id = ?`,
   ).run(new Date().toISOString(), id)
 }
 
-export function revokeSession(refreshToken: string): boolean {
-  const result = db
+export async function revokeSession(refreshToken: string): Promise<boolean> {
+  const result = await db
     .prepare(`
       UPDATE user_sessions
       SET revoked_at = ?
@@ -138,8 +138,8 @@ export function revokeSession(refreshToken: string): boolean {
   return result.changes > 0
 }
 
-export function revokeAllUserSessions(userId: string): number {
-  const result = db
+export async function revokeAllUserSessions(userId: string): Promise<number> {
+  const result = await db
     .prepare(`
       UPDATE user_sessions
       SET revoked_at = ?

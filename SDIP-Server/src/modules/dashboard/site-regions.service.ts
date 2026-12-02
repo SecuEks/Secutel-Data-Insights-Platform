@@ -84,15 +84,15 @@ export type SiteRegionRow = {
 // MANUAL rows are never overwritten.
 // ---------------------------------------------------------------------------
 
-export function syncAutoMappings(): {
+export async function syncAutoMappings(): Promise<{
   added: number
   skipped: number
   total: number
-} {
+}> {
   const overrides = loadOverrides()
   const siteConfig = loadSiteConfig()
 
-  const sites = db
+  const sites = await db
     .prepare(`
       SELECT DISTINCT region AS site_name
       FROM processed_records
@@ -138,11 +138,11 @@ export function syncAutoMappings(): {
   `)
 
   const now = new Date().toISOString()
-  const seniorOwners = getAppSettings().regionSeniorOwners
+  const seniorOwners = (await getAppSettings()).regionSeniorOwners
   let added = 0
   let skipped = 0
 
-  const run = db.transaction(() => {
+  const run = db.transaction(async () => {
     for (const site_name of siteNames) {
       const override = overrides[site_name]
       const configuredSite = siteConfig[site_name]
@@ -169,7 +169,7 @@ export function syncAutoMappings(): {
 
       const senior = seniorOwners[region] ?? REGION_TO_SENIOR[region] ?? 'Unassigned'
 
-      const result = upsert.run({
+      const result = await upsert.run({
         siteName: site_name,
         ownerName: configuredSite?.owner_name ?? null,
         province,
@@ -184,7 +184,7 @@ export function syncAutoMappings(): {
     }
   })
 
-  run()
+  await run()
 
   return { added, skipped, total: siteNames.size }
 }
@@ -193,8 +193,8 @@ export function syncAutoMappings(): {
 // Lookup helpers
 // ---------------------------------------------------------------------------
 
-export function listSiteMappings(): SiteRegionRow[] {
-  return db
+export async function listSiteMappings(): Promise<SiteRegionRow[]> {
+  return await db
     .prepare(`
       SELECT site_name, owner_name, province, region, senior, source, updated_at
       FROM site_regions
@@ -203,11 +203,11 @@ export function listSiteMappings(): SiteRegionRow[] {
     .all() as SiteRegionRow[]
 }
 
-export function countByRegion(): Array<{
+export async function countByRegion(): Promise<Array<{
   region: string
   sites: number
-}> {
-  const rows = db
+}>> {
+  const rows = await db
     .prepare(`
       SELECT COALESCE(region, 'Unassigned') AS region, COUNT(*) AS sites
       FROM site_regions
@@ -223,15 +223,15 @@ export function listRegions(): string[] {
   return [...ALL_REGIONS]
 }
 
-export function updateManualSiteMapping(input: {
+export async function updateManualSiteMapping(input: {
   siteName: string
   region: string
   ownerName: string | null
-}): SiteRegionRow {
-  const senior = getAppSettings().regionSeniorOwners[input.region] ?? REGION_TO_SENIOR[input.region] ?? 'Unassigned'
+}): Promise<SiteRegionRow> {
+  const senior = (await getAppSettings()).regionSeniorOwners[input.region] ?? REGION_TO_SENIOR[input.region] ?? 'Unassigned'
   const now = new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO site_regions
       (site_name, owner_name, province, region, senior, source, updated_at)
     VALUES (?, ?, NULL, ?, ?, 'MANUAL', ?)
@@ -243,24 +243,24 @@ export function updateManualSiteMapping(input: {
       updated_at = excluded.updated_at
   `).run(input.siteName, input.ownerName, input.region, senior, now)
 
-  return db.prepare(`
+  return await db.prepare(`
     SELECT site_name, owner_name, province, region, senior, source, updated_at
     FROM site_regions
     WHERE site_name = ?
   `).get(input.siteName) as SiteRegionRow
 }
 
-export function refreshRegionalSeniorAssignments(owners: Record<string, string>): void {
+export async function refreshRegionalSeniorAssignments(owners: Record<string, string>): Promise<void> {
   const update = db.prepare(`
     UPDATE site_regions
     SET senior = ?, updated_at = ?
     WHERE region = ?
   `)
   const now = new Date().toISOString()
-  const transaction = db.transaction(() => {
+  const transaction = db.transaction(async () => {
     for (const [region, owner] of Object.entries(owners)) {
-      update.run(owner, now, region)
+      await update.run(owner, now, region)
     }
   })
-  transaction()
+  await transaction()
 }

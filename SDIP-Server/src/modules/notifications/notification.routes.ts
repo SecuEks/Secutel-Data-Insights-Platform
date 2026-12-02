@@ -23,7 +23,7 @@ export async function notificationRoutes(app: FastifyInstance) {
   app.get(
     '/api/notifications/reminders',
     { preHandler: [authenticate] },
-    async (request) => ({ data: listReminders(request.user.sub) }),
+    async (request) => ({ data: await listReminders(request.user.sub) }),
   )
 
   app.post(
@@ -75,7 +75,7 @@ export async function notificationRoutes(app: FastifyInstance) {
           return reply.code(400).send({ error: 'Reminder date cannot be in the past.' })
         }
         return reply.code(201).send({
-          data: createReminder({
+          data: await createReminder({
             userId: request.user.sub,
             title,
             notes: notes || null,
@@ -94,7 +94,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: 'A weekday from 0 (Sunday) to 6 (Saturday) is required.' })
       }
       return reply.code(201).send({
-        data: createReminder({
+        data: await createReminder({
           userId: request.user.sub,
           title,
           notes: notes || null,
@@ -115,10 +115,10 @@ export async function notificationRoutes(app: FastifyInstance) {
       if (typeof body?.enabled !== 'boolean') {
         return reply.code(400).send({ error: 'Enabled must be a boolean.' })
       }
-      if (!setReminderEnabled(request.user.sub, id, body.enabled)) {
+      if (!await setReminderEnabled(request.user.sub, id, body.enabled)) {
         return reply.code(404).send({ error: 'Reminder not found.' })
       }
-      return { data: listReminders(request.user.sub).find((reminder) => reminder.id === id) }
+      return { data: (await listReminders(request.user.sub)).find((reminder) => reminder.id === id) }
     },
   )
 
@@ -127,7 +127,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      if (!deleteReminder(request.user.sub, id)) {
+      if (!await deleteReminder(request.user.sub, id)) {
         return reply.code(404).send({ error: 'Reminder not found.' })
       }
       return { data: { deleted: true } }
@@ -147,7 +147,7 @@ export async function notificationRoutes(app: FastifyInstance) {
       const limit = query.limit ? Number(query.limit) : 20
       const offset = query.offset ? Number(query.offset) : 0
 
-      return { data: list(request.user.sub, { limit, offset }) }
+      return { data: await list(request.user.sub, { limit, offset }) }
     },
   )
 
@@ -156,7 +156,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     '/api/notifications/unread-count',
     { preHandler: [authenticate] },
     async (request) => {
-      return { data: unreadCount(request.user.sub) }
+      return { data: await unreadCount(request.user.sub) }
     },
   )
 
@@ -165,7 +165,7 @@ export async function notificationRoutes(app: FastifyInstance) {
     '/api/notifications/preferences',
     { preHandler: [authenticate] },
     async (request) => {
-      return { data: preferences(request.user.sub) }
+      return { data: await preferences(request.user.sub) }
     },
   )
 
@@ -203,7 +203,7 @@ export async function notificationRoutes(app: FastifyInstance) {
         })
       }
 
-      return { data: updatePreferences(request.user.sub, updates) }
+      return { data: await updatePreferences(request.user.sub, updates) }
     },
   )
 
@@ -212,7 +212,7 @@ app.post(
   '/api/notifications/mark-all-read',
   { preHandler: [authenticate] },
   async (request, reply) => {
-    const result = readAll(request.user.sub)
+    const result = await readAll(request.user.sub)
     return reply.code(200).send({ data: result })
   },
 )
@@ -222,7 +222,7 @@ app.post(
     '/api/notifications/read',
     { preHandler: [authenticate] },
     async (request) => {
-      return { data: clearRead(request.user.sub) }
+      return { data: await clearRead(request.user.sub) }
     },
   )
 
@@ -232,7 +232,7 @@ app.post(
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      const result = readOne(request.user.sub, id)
+      const result = await readOne(request.user.sub, id)
       if (!result.changed) {
         return reply.code(404).send({
           error: 'Notification not found or already read',
@@ -248,7 +248,7 @@ app.post(
     { preHandler: [authenticate] },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      const result = dismiss(request.user.sub, id)
+      const result = await dismiss(request.user.sub, id)
       if (!result.removed) {
         return reply.code(404).send({ error: 'Notification not found' })
       }

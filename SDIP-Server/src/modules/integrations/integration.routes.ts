@@ -33,34 +33,14 @@ function isValidEndpoint(value: string): boolean {
   }
 }
 
-function ensureIntegrationTable() {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS integration_sources (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      type TEXT NOT NULL,
-      auth_type TEXT NOT NULL,
-      endpoint TEXT NOT NULL DEFAULT '',
-      description TEXT NOT NULL DEFAULT '',
-      created_by TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL,
-      last_checked_at TEXT,
-      endpoint_valid INTEGER,
-      FOREIGN KEY (created_by) REFERENCES users(id)
-    )
-  `)
-}
-
 export async function integrationRoutes(app: FastifyInstance) {
-  ensureIntegrationTable()
   const settingsAccess = [
     authenticate,
     requirePermission(PERMISSIONS.MANAGE_SETTINGS),
   ]
 
   app.get('/api/integrations', { preHandler: settingsAccess }, async () => ({
-    data: db.prepare(`
+    data: await db.prepare(`
       SELECT id, name, type, auth_type, endpoint, description,
              created_at, updated_at, last_checked_at, endpoint_valid
       FROM integration_sources
@@ -86,7 +66,7 @@ export async function integrationRoutes(app: FastifyInstance) {
 
     const id = randomUUID()
     const now = new Date().toISOString()
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO integration_sources
         (id, name, type, auth_type, endpoint, description, created_by, created_at, updated_at)
       VALUES
@@ -100,7 +80,7 @@ export async function integrationRoutes(app: FastifyInstance) {
     })
 
     return reply.code(201).send({
-      data: db.prepare(`
+      data: await db.prepare(`
         SELECT id, name, type, auth_type, endpoint, description,
                created_at, updated_at, last_checked_at, endpoint_valid
         FROM integration_sources
@@ -114,14 +94,14 @@ export async function integrationRoutes(app: FastifyInstance) {
     { preHandler: settingsAccess },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      const source = db.prepare(
+      const source = await db.prepare(
         'SELECT id, endpoint FROM integration_sources WHERE id = ?',
       ).get(id) as { id: string; endpoint: string } | undefined
       if (!source) return reply.code(404).send({ error: 'Data source not found' })
 
       const valid = Boolean(source.endpoint) && isValidEndpoint(source.endpoint)
       const checkedAt = new Date().toISOString()
-      db.prepare(`
+      await db.prepare(`
         UPDATE integration_sources
         SET endpoint_valid = ?, last_checked_at = ?, updated_at = ?
         WHERE id = ?
@@ -144,7 +124,7 @@ export async function integrationRoutes(app: FastifyInstance) {
     { preHandler: settingsAccess },
     async (request, reply) => {
       const { id } = request.params as { id: string }
-      const result = db.prepare(
+      const result = await db.prepare(
         'DELETE FROM integration_sources WHERE id = ?',
       ).run(id)
       if (result.changes === 0) {

@@ -18,6 +18,11 @@ export function executeReportAnalysis(
   const tally = new Map<string, { value: number; secondaryValue: number }>()
 
   for (const row of records) {
+    if (analysis.excludeIf?.some(({ field, match }) => {
+      const value = row[field]
+      return value !== null && value !== undefined && match.test(String(value))
+    })) continue
+
     const rawDim = row[analysis.dimension]
     if (rawDim === null || rawDim === undefined || String(rawDim).trim() === '') continue
 

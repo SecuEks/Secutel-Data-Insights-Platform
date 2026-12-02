@@ -240,17 +240,18 @@ export type ReportRecord = {
   period_start: string | null
   period_end: string | null
   cleaning_mode: string | null
+  report_family_config: string | null
   created_at: string
   updated_at: string
 }
 
 const SELECT_COLUMNS = `
   id, name, report_type, dataset_id, file_id, secondary_file_id,
-  created_by, filters, period_start, period_end, cleaning_mode,
+  created_by, filters, period_start, period_end, cleaning_mode, report_family_config,
   created_at, updated_at
 `
 
-export function createReport(input: {
+export async function createReport(input: {
   name: string
   reportType: string
   datasetId: string
@@ -261,17 +262,18 @@ export function createReport(input: {
   periodStart: string | null
   periodEnd: string | null
   cleaningMode: string
-}): ReportRecord | undefined {
+  reportFamilyConfig?: unknown | null
+}): Promise<ReportRecord | undefined> {
   const id = randomUUID()
   const now = new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO reports (
       id, name, report_type, dataset_id, file_id, secondary_file_id, created_by,
-      filters, period_start, period_end, cleaning_mode, created_at, updated_at
+      filters, period_start, period_end, cleaning_mode, report_family_config, created_at, updated_at
     ) VALUES (
       @id, @name, @reportType, @datasetId, @fileId, @secondaryFileId, @createdBy,
-      @filters, @periodStart, @periodEnd, @cleaningMode, @createdAt, @updatedAt
+      @filters, @periodStart, @periodEnd, @cleaningMode, @reportFamilyConfig, @createdAt, @updatedAt
     )
   `).run({
     id,
@@ -285,6 +287,7 @@ export function createReport(input: {
     periodStart: input.periodStart,
     periodEnd: input.periodEnd,
     cleaningMode: input.cleaningMode,
+    reportFamilyConfig: input.reportFamilyConfig ? JSON.stringify(input.reportFamilyConfig) : null,
     createdAt: now,
     updatedAt: now,
   })
@@ -292,15 +295,15 @@ export function createReport(input: {
   return getReportById(id)
 }
 
-export function getReportById(id: string): ReportRecord | undefined {
-  return db.prepare(`SELECT ${SELECT_COLUMNS} FROM reports WHERE id = ?`).get(id) as ReportRecord | undefined
+export async function getReportById(id: string): Promise<ReportRecord | undefined> {
+  return db.prepare(`SELECT ${SELECT_COLUMNS} FROM reports WHERE id = ?`).get<ReportRecord>(id)
 }
 
-export function listReports(limit = 50): ReportRecord[] {
-  return db.prepare(`SELECT ${SELECT_COLUMNS} FROM reports ORDER BY created_at DESC LIMIT ?`).all(limit) as ReportRecord[]
+export async function listReports(limit = 50): Promise<ReportRecord[]> {
+  return db.prepare(`SELECT ${SELECT_COLUMNS} FROM reports ORDER BY created_at DESC LIMIT ?`).all<ReportRecord>(limit)
 }
 
-export function deleteReport(id: string): boolean {
-  const r = db.prepare(`DELETE FROM reports WHERE id = ?`).run(id)
+export async function deleteReport(id: string): Promise<boolean> {
+  const r = await db.prepare(`DELETE FROM reports WHERE id = ?`).run(id)
   return r.changes > 0
 }

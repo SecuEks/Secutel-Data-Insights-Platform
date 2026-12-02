@@ -9,7 +9,7 @@ export function requirePermission(permission: Permission) {
     }
 
     // Fetch the user to get their current overrides from the DB
-    const row = db
+    const row = await db
       .prepare(`
         SELECT role, permissions_override, is_active, deleted_at
         FROM users

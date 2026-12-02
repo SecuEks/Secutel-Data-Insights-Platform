@@ -12,10 +12,10 @@ export type OidcUserRow = {
   deleted_at: string | null
 }
 
-export function findUserByEmail(
+export async function findUserByEmail(
   email: string,
-): OidcUserRow | undefined {
-  return db
+): Promise<OidcUserRow | undefined> {
+  return await db
     .prepare(`
       SELECT id, email, first_name, last_name, role, password_hash, is_active, deleted_at
       FROM users
@@ -24,11 +24,11 @@ export function findUserByEmail(
     .get(email) as OidcUserRow | undefined
 }
 
-export function findUserByOAuthSubject(
+export async function findUserByOAuthSubject(
   provider: string,
   subject: string,
-): OidcUserRow | undefined {
-  return db
+): Promise<OidcUserRow | undefined> {
+  return await db
     .prepare(`
       SELECT id, email, first_name, last_name, role, password_hash, is_active, deleted_at
       FROM users
@@ -37,29 +37,29 @@ export function findUserByOAuthSubject(
     .get(provider, subject) as OidcUserRow | undefined
 }
 
-export function linkOAuthToUser(
+export async function linkOAuthToUser(
   userId: string,
   provider: string,
   subject: string,
-): void {
-  db.prepare(`
+): Promise<void> {
+  await db.prepare(`
     UPDATE users
     SET oauth_provider = ?, oauth_subject = ?, updated_at = ?
     WHERE id = ?
   `).run(provider, subject, new Date().toISOString(), userId)
 }
 
-export function createOidcUser(params: {
+export async function createOidcUser(params: {
   email: string
   firstName: string
   lastName: string
   provider: string
   subject: string
-}): OidcUserRow {
+}): Promise<OidcUserRow> {
   const id = randomUUID()
   const now = new Date().toISOString()
 
-  db.prepare(`
+  await db.prepare(`
     INSERT INTO users (
       id, email, first_name, last_name, role, is_active,
       password_hash, oauth_provider, oauth_subject,
@@ -79,7 +79,7 @@ export function createOidcUser(params: {
     now,
   })
 
-  const created = findUserByEmail(params.email)
+  const created = await findUserByEmail(params.email)
   if (!created) throw new Error('Failed to create OIDC user')
   return created
 }

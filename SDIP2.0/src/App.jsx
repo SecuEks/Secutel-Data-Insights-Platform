@@ -20,7 +20,6 @@ import Login from "@/pages/Login";
 import ForgotPassword from "@/pages/ForgotPassword";
 import ResetPassword from "@/pages/ResetPassword";
 import AuthCallback from "@/pages/AuthCallback";
-import OAuthConsent from "@/pages/OAuthConsent";
 
 // SDIP pages
 import Dashboard from "@/pages/Dashboard";
@@ -72,7 +71,6 @@ const AuthenticatedApp = () => {
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
       <Route path="/auth/callback" element={<AuthCallback />} />
-      <Route path="/oauth/consent" element={<OAuthConsent />} />
 
       {/* ---------- Authenticated app shell ---------- */}
       <Route

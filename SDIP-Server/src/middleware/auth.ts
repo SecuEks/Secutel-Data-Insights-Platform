@@ -169,7 +169,7 @@ export async function authenticate(
       return reply.code(401).send({ error: 'Invalid authentication token' })
     }
 
-    const user = db.prepare(`
+    const user = await db.prepare(`
       SELECT id, email, first_name, last_name, role, is_active, deleted_at
       FROM users
       WHERE id = ?

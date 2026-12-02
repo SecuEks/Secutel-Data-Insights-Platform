@@ -14,7 +14,7 @@ export async function datasetRoutes(app: FastifyInstance) {
     },
     async () => {
       return {
-        data: getDatasets(),
+        data: await getDatasets(),
       }
     },
   )
@@ -42,7 +42,7 @@ export async function datasetRoutes(app: FastifyInstance) {
           : {}
 
       try {
-        const dataset = addDataset(
+        const dataset = await addDataset(
           body.name ?? '',
           body.description ?? null,
           user.sub,

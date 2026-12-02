@@ -58,7 +58,7 @@ class AuditRepository {
     const id = randomUUID()
     const now = new Date().toISOString()
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO audit_logs (
         id, user_id, action, entity_type, entity_id, details, created_at
       ) VALUES (
@@ -111,7 +111,7 @@ class AuditRepository {
     )
     params.limit = limit
 
-    const rows = db
+    const rows = await db
       .prepare(`
         SELECT
           a.id,
@@ -136,7 +136,7 @@ class AuditRepository {
   }
 
   async distinctActions(): Promise<string[]> {
-    const rows = db
+    const rows = await db
       .prepare(
         `SELECT DISTINCT action FROM audit_logs ORDER BY action ASC`,
       )

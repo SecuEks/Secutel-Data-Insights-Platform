@@ -1,552 +1,197 @@
-// import Database from 'better-sqlite3'
-// import path from 'node:path'
-// import { fileURLToPath } from 'node:url'
+import 'dotenv/config'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { Pool, types, type PoolClient } from 'pg'
 
-// const __filename = fileURLToPath(import.meta.url)
-// const __dirname = path.dirname(__filename)
+type Bindings = Record<string, unknown> | unknown[]
+type QueryRow = Record<string, unknown>
+type RunResult = { changes: number }
 
-// /*
-//  * SQLite database location:
-//  *
-//  * SDIP-Server/
-//  * ├── data/
-//  * │   └── sdip.sqlite
-//  * └── src/
-//  *     └── db/
-//  *         └── client.ts
-//  */
-// const dataDirectory = path.resolve(
-//   __dirname,
-//   '../../data',
-// )
+const connectionString = process.env.DATABASE_URL
+if (!connectionString) {
+  throw new Error('DATABASE_URL must be configured before starting the SDIP server.')
+}
 
-// const databasePath = path.join(
-//   dataDirectory,
-//   'sdip.sqlite',
-// )
+types.setTypeParser(20, (value) => Number(value))
 
-// /*
-//  * Ensure the data directory exists.
-//  *
-//  * better-sqlite3 can create the database file,
-//  * but the directory itself must already exist.
-//  */
-// import fs from 'node:fs'
+const pool = new Pool({
+  connectionString,
+  max: Number(process.env.PG_POOL_MAX ?? 10),
+  idleTimeoutMillis: 30_000,
+  connectionTimeoutMillis: 10_000,
+})
+const transactionClient = new AsyncLocalStorage<PoolClient>()
 
-// fs.mkdirSync(dataDirectory, {
-//   recursive: true,
-// })
+function isBindings(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
-// /*
-//  * Open the existing SDIP SQLite database.
-//  */
-// export const db: Database.Database =
-//   new Database(databasePath)
+function compileQuery(sql: string, args: unknown[]): { text: string; values: unknown[] } {
+  const named = args.length === 1 && isBindings(args[0]) ? args[0] : null
+  const positional =
+    args.length === 1 && Array.isArray(args[0])
+      ? args[0]
+      : args
+  const values: unknown[] = []
+  const namedIndexes = new Map<string, number>()
+  let text = ''
+  let index = 0
+  let quote: "'" | '"' | null = null
+  let lineComment = false
+  let blockComment = false
 
-// /*
-//  * SQLite configuration.
-//  */
-// db.pragma('journal_mode = WAL')
-// db.pragma('foreign_keys = ON')
+  while (index < sql.length) {
+    const current = sql[index]
+    const next = sql[index + 1]
 
-// /*
-//  * ------------------------------------------------------------------
-//  * DATABASE INITIALISATION
-//  * ------------------------------------------------------------------
-//  *
-//  * CREATE TABLE IF NOT EXISTS protects new installations.
-//  *
-//  * ALTER TABLE migrations handle databases that were created by an
-//  * older version of SDIP.
-//  */
+    if (lineComment) {
+      text += current
+      if (current === '\n') lineComment = false
+      index++
+      continue
+    }
 
-// /*
-//  * USERS
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS users (
-//     id TEXT PRIMARY KEY,
-//     email TEXT NOT NULL UNIQUE,
-//     name TEXT,
-//     role TEXT NOT NULL DEFAULT 'AGENT',
-//     password_hash TEXT,
-//     oauth_provider TEXT,
-//     oauth_subject TEXT,
-//     two_factor_enabled INTEGER NOT NULL DEFAULT 0,
-//     two_factor_secret TEXT,
-//     is_active INTEGER NOT NULL DEFAULT 1,
-//     created_at TEXT NOT NULL,
-//     updated_at TEXT NOT NULL
-//   );
-// `)
+    if (blockComment) {
+      text += current
+      if (current === '*' && next === '/') {
+        text += next
+        index += 2
+        blockComment = false
+      } else {
+        index++
+      }
+      continue
+    }
 
-// /*
-//  * DATASETS
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS datasets (
-//     id TEXT PRIMARY KEY,
-//     name TEXT NOT NULL,
-//     description TEXT,
-//     source_type TEXT,
-//     mapping_template TEXT,
-//     created_by TEXT,
-//     created_at TEXT NOT NULL,
-//     updated_at TEXT NOT NULL,
-//     FOREIGN KEY (created_by) REFERENCES users(id)
-//   );
-// `)
+    if (quote) {
+      text += current
+      if (current === quote) {
+        if (next === quote) {
+          text += next
+          index += 2
+          continue
+        }
+        quote = null
+      } else if (current === '\\' && next !== undefined) {
+        text += next
+        index += 2
+        continue
+      }
+      index++
+      continue
+    }
 
-// /*
-//  * DATA FILES
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS data_files (
-//     id TEXT PRIMARY KEY,
-//     dataset_id TEXT NOT NULL,
-//     filename TEXT NOT NULL,
-//     original_filename TEXT,
-//     file_type TEXT,
-//     file_size INTEGER,
-//     storage_path TEXT,
-//     original_headers TEXT,
-//     mapping_used TEXT,
-//     validation_results TEXT,
-//     status TEXT NOT NULL DEFAULT 'UPLOADED',
-//     uploaded_by TEXT,
-//     created_at TEXT NOT NULL,
-//     updated_at TEXT NOT NULL,
-//     FOREIGN KEY (dataset_id) REFERENCES datasets(id),
-//     FOREIGN KEY (uploaded_by) REFERENCES users(id)
-//   );
-// `)
+    if (current === '-' && next === '-') {
+      text += '--'
+      index += 2
+      lineComment = true
+      continue
+    }
+    if (current === '/' && next === '*') {
+      text += '/*'
+      index += 2
+      blockComment = true
+      continue
+    }
+    if (current === "'" || current === '"') {
+      quote = current
+      text += current
+      index++
+      continue
+    }
+    if (named && current === '@' && /[A-Za-z_]/.test(next ?? '')) {
+      let end = index + 2
+      while (/[A-Za-z0-9_]/.test(sql[end] ?? '')) end++
+      const name = sql.slice(index + 1, end)
+      let parameterIndex = namedIndexes.get(name)
+      if (parameterIndex === undefined) {
+        if (!Object.prototype.hasOwnProperty.call(named, name)) {
+          throw new Error(`Missing database binding: ${name}`)
+        }
+        values.push(named[name])
+        parameterIndex = values.length
+        namedIndexes.set(name, parameterIndex)
+      }
+      text += `$${parameterIndex}`
+      index = end
+      continue
+    }
+    if (!named && current === '?') {
+      values.push(positional[values.length])
+      text += `$${values.length}`
+      index++
+      continue
+    }
 
-// /*
-//  * PROCESSED RECORDS
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS processed_records (
-//     id TEXT PRIMARY KEY,
-//     dataset_id TEXT NOT NULL,
-//     source_file_id TEXT,
-//     source_row_number INTEGER,
-//     raw_data TEXT,
-//     normalized_data TEXT,
-//     created_at TEXT NOT NULL,
-//     FOREIGN KEY (dataset_id) REFERENCES datasets(id),
-//     FOREIGN KEY (source_file_id) REFERENCES data_files(id)
-//   );
-// `)
+    text += current
+    index++
+  }
 
-// /*
-//  * REPORTS
-//  *
-//  * New installations get the complete structure immediately.
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS reports (
-//     id TEXT PRIMARY KEY,
-//     name TEXT NOT NULL,
-//     description TEXT,
-//     report_type TEXT,
-//     dataset_id TEXT,
-//     file_id TEXT,
-//     created_by TEXT,
-//     filters TEXT,
-//     period_start TEXT,
-//     period_end TEXT,
-//     version INTEGER NOT NULL DEFAULT 1,
-//     created_at TEXT NOT NULL,
-//     updated_at TEXT NOT NULL,
-//     FOREIGN KEY (dataset_id) REFERENCES datasets(id),
-//     FOREIGN KEY (file_id) REFERENCES data_files(id),
-//     FOREIGN KEY (created_by) REFERENCES users(id)
-//   );
-// `)
+  return { text, values }
+}
 
-// /*
-//  * ------------------------------------------------------------------
-//  * REPORT TABLE MIGRATIONS
-//  * ------------------------------------------------------------------
-//  *
-//  * Your existing database was created before report_type and file_id
-//  * were added. These ALTER TABLE statements upgrade that existing
-//  * database without deleting existing reports.
-//  */
+async function execute(sql: string, args: unknown[]) {
+  const { text, values } = compileQuery(sql, args)
+  const client = transactionClient.getStore() ?? pool
+  return client.query<QueryRow>(text, values)
+}
 
-// /*
-//  * report_type
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN report_type TEXT;
-//   `)
-// } catch (error) {
-//   /*
-//    * SQLite throws an error if the column already exists.
-//    * Ignore only that expected case.
-//    */
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
+function runTransaction<TArgs extends unknown[], TResult>(
+  callback: (...args: TArgs) => Promise<TResult> | TResult,
+): (...args: TArgs) => Promise<TResult> {
+  return async (...args) => {
+    const existingClient = transactionClient.getStore()
+    if (existingClient) return callback(...args)
 
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
+    const client = await pool.connect()
+    try {
+      await client.query('BEGIN')
+      const result = await transactionClient.run(client, () => callback(...args))
+      await client.query('COMMIT')
+      return result
+    } catch (error) {
+      await client.query('ROLLBACK')
+      throw error
+    } finally {
+      client.release()
+    }
+  }
+}
 
-// /*
-//  * file_id
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN file_id TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
+export const db = {
+  prepare(sql: string) {
+    return {
+      async all<T = QueryRow>(...args: unknown[]): Promise<T[]> {
+        const result = await execute(sql, args)
+        return result.rows as T[]
+      },
+      async get<T = QueryRow>(...args: unknown[]): Promise<T | undefined> {
+        const result = await execute(sql, args)
+        return result.rows[0] as T | undefined
+      },
+      async run(...args: unknown[]): Promise<RunResult> {
+        const result = await execute(sql, args)
+        return { changes: result.rowCount ?? 0 }
+      },
+    }
+  },
+  async exec(sql: string): Promise<void> {
+    const client = transactionClient.getStore() ?? pool
+    await client.query(sql)
+  },
+  transaction: runTransaction,
+  async query<T = QueryRow>(sql: string, values: unknown[] = []): Promise<T[]> {
+    const result = await execute(sql, values)
+    return result.rows as T[]
+  },
+  async close(): Promise<void> {
+    await pool.end()
+  },
+}
 
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
+export async function closeDatabase(): Promise<void> {
+  await db.close()
+}
 
-// /*
-//  * description
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN description TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * filters
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN filters TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * period_start
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN period_start TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * period_end
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN period_end TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * version
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE reports
-//     ADD COLUMN version INTEGER NOT NULL DEFAULT 1;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * ------------------------------------------------------------------
-//  * OTHER TABLE MIGRATIONS
-//  * ------------------------------------------------------------------
-//  */
-
-// /*
-//  * Ensure processed_records has source_file_id.
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE processed_records
-//     ADD COLUMN source_file_id TEXT;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * Ensure processed_records has source_row_number.
-//  */
-// try {
-//   db.exec(`
-//     ALTER TABLE processed_records
-//     ADD COLUMN source_row_number INTEGER;
-//   `)
-// } catch (error) {
-//   const message =
-//     error instanceof Error
-//       ? error.message
-//       : ''
-
-//   if (
-//     !message.includes(
-//       'duplicate column name',
-//     )
-//   ) {
-//     throw error
-//   }
-// }
-
-// /*
-//  * ------------------------------------------------------------------
-//  * INVITATIONS
-//  * ------------------------------------------------------------------
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS invitations (
-//     id TEXT PRIMARY KEY,
-//     email TEXT NOT NULL,
-//     role TEXT NOT NULL,
-//     token TEXT NOT NULL UNIQUE,
-//     invited_by TEXT,
-//     expires_at TEXT NOT NULL,
-//     accepted_at TEXT,
-//     created_at TEXT NOT NULL,
-//     FOREIGN KEY (invited_by) REFERENCES users(id)
-//   );
-// `)
-
-// /*
-//  * ------------------------------------------------------------------
-//  * AUDIT LOGS
-//  * ------------------------------------------------------------------
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS audit_logs (
-//     id TEXT PRIMARY KEY,
-//     user_id TEXT,
-//     action TEXT NOT NULL,
-//     entity_type TEXT,
-//     entity_id TEXT,
-//     details TEXT,
-//     created_at TEXT NOT NULL,
-//     FOREIGN KEY (user_id) REFERENCES users(id)
-//   );
-// `)
-
-// /*
-//  * ------------------------------------------------------------------
-//  * SYSTEM SETTINGS
-//  * ------------------------------------------------------------------
-//  */
-// db.exec(`
-//   CREATE TABLE IF NOT EXISTS system_settings (
-//     key TEXT PRIMARY KEY,
-//     value TEXT,
-//     updated_at TEXT NOT NULL
-//   );
-// `)
-
-// /*
-//  * ------------------------------------------------------------------
-//  * INDEXES
-//  * ------------------------------------------------------------------
-//  */
-// db.exec(`
-//   CREATE INDEX IF NOT EXISTS idx_datasets_created_by
-//     ON datasets(created_by);
-
-//   CREATE INDEX IF NOT EXISTS idx_data_files_dataset_id
-//     ON data_files(dataset_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_processed_records_dataset_id
-//     ON processed_records(dataset_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_processed_records_source_file_id
-//     ON processed_records(source_file_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_reports_dataset_id
-//     ON reports(dataset_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_reports_file_id
-//     ON reports(file_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_reports_created_by
-//     ON reports(created_by);
-
-//   CREATE INDEX IF NOT EXISTS idx_reports_created_at
-//     ON reports(created_at);
-
-//   CREATE INDEX IF NOT EXISTS idx_audit_logs_user_id
-//     ON audit_logs(user_id);
-
-//   CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at
-//     ON audit_logs(created_at);
-// `)
-
-// /*
-//  * ------------------------------------------------------------------
-//  * DATABASE DIAGNOSTIC
-//  * ------------------------------------------------------------------
-//  *
-//  * This prints the actual reports columns when the server starts.
-//  * It lets us immediately verify that the migration worked.
-//  */
-// const reportColumns = db
-//   .prepare(`
-//     PRAGMA table_info(reports)
-//   `)
-//   .all() as Array<{
-//     cid: number
-//     name: string
-//     type: string
-//     notnull: number
-//     dflt_value: unknown
-//     pk: number
-//   }>
-
-// console.log(
-//   'SDIP reports table columns:',
-//   reportColumns.map(
-//     (column) => column.name,
-//   ),
-// )
-
-// console.log(
-//   'SDIP SQLite database:',
-//   databasePath,
-// )
-
-// /*
-//  * Close database gracefully.
-//  */
-// export function closeDatabase() {
-//   db.close()
-// }
-
-import Database from 'better-sqlite3'
-import fs from 'node:fs'
-import path from 'node:path'
-import { fileURLToPath } from 'node:url'
-
-const __filename = fileURLToPath(import.meta.url)
-const __dirname = path.dirname(__filename)
-
-/*
- * SQLite database location:
- *
- *   SDIP-Server/
- *   ├── data/
- *   │   └── sdip.sqlite
- *   └── src/db/client.ts
- */
-const dataDirectory = path.resolve(__dirname, '../../data')
-const databasePath = path.join(dataDirectory, 'sdip.sqlite')
-
-// better-sqlite3 creates the file but not its parent directory.
-fs.mkdirSync(dataDirectory, { recursive: true })
-
-export const db: Database.Database = new Database(databasePath)
-
-db.pragma('journal_mode = WAL')
-db.pragma('foreign_keys = ON')
-
-console.log('SDIP SQLite database:', databasePath)
-
-export function closeDatabase() {
-  db.close()
+export async function verifyDatabaseConnection(): Promise<void> {
+  await pool.query('SELECT 1')
 }

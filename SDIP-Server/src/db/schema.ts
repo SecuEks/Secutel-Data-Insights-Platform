@@ -1,7 +1,7 @@
 import { db } from './client.js'
 
-export function ensureSchema() {
-  db.exec(`
+export async function ensureSchema() {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
@@ -136,6 +136,27 @@ export function ensureSchema() {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT,
+      updated_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS integration_sources (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      type TEXT NOT NULL,
+      auth_type TEXT NOT NULL,
+      endpoint TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_checked_at TEXT,
+      endpoint_valid INTEGER,
+      FOREIGN KEY (created_by) REFERENCES users(id)
+    );
+
     CREATE TABLE IF NOT EXISTS site_regions (
       site_name TEXT PRIMARY KEY,
       owner_name TEXT,
@@ -234,6 +255,7 @@ export function ensureSchema() {
     { name: 'data_files.warnings', sql: `ALTER TABLE data_files ADD COLUMN warnings TEXT` },
     { name: 'reports.cleaning_mode', sql: `ALTER TABLE reports ADD COLUMN cleaning_mode TEXT DEFAULT 'CLEAN'` },
     { name: 'reports.secondary_file_id', sql: `ALTER TABLE reports ADD COLUMN secondary_file_id TEXT` },
+    { name: 'reports.report_family_config', sql: `ALTER TABLE reports ADD COLUMN report_family_config TEXT` },
     { name: 'data_files.uploaded_by_id', sql: `ALTER TABLE data_files ADD COLUMN uploaded_by_id TEXT` },
     { name: 'data_files.visible_at', sql: `ALTER TABLE data_files ADD COLUMN visible_at TEXT` },
     { name: 'data_files.uploaded_by_id', sql: `ALTER TABLE data_files ADD COLUMN uploaded_by_id TEXT` },
@@ -242,23 +264,23 @@ export function ensureSchema() {
   ]
 
   for (const migration of migrations) {
-    try {
-      db.exec(migration.sql)
-      console.log(`  applied: ${migration.name}`)
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (!message.includes('duplicate column name')) {
-        console.warn(`  skipped ${migration.name}: ${message}`)
-      }
-    }
+    const sql = migration.sql.replace(
+      ' ADD COLUMN ',
+      ' ADD COLUMN IF NOT EXISTS ',
+    )
+    await db.exec(sql)
+    console.log(`  ensured: ${migration.name}`)
   }
 
-  db.exec(`
+  await db.exec(`
     CREATE INDEX IF NOT EXISTS idx_datasets_created_by               ON datasets(created_by);
     CREATE INDEX IF NOT EXISTS idx_data_files_dataset_id             ON data_files(dataset_id);
     CREATE INDEX IF NOT EXISTS idx_processed_records_dataset_id      ON processed_records(dataset_id);
     CREATE INDEX IF NOT EXISTS idx_processed_records_source_file_id  ON processed_records(source_file_id);
     CREATE INDEX IF NOT EXISTS idx_processed_records_owner           ON processed_records(owner);
+    CREATE INDEX IF NOT EXISTS idx_processed_records_record_date     ON processed_records(record_date);
+    CREATE INDEX IF NOT EXISTS idx_processed_records_created_at      ON processed_records(created_at);
+    CREATE INDEX IF NOT EXISTS idx_data_files_uploaded_at             ON data_files(uploaded_at);
     CREATE INDEX IF NOT EXISTS idx_reports_dataset_id                ON reports(dataset_id);
     CREATE INDEX IF NOT EXISTS idx_reports_file_id                   ON reports(file_id);
     CREATE INDEX IF NOT EXISTS idx_reports_created_by                ON reports(created_by);
@@ -268,11 +290,15 @@ export function ensureSchema() {
     CREATE INDEX IF NOT EXISTS idx_user_sessions_user_id             ON user_sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_refresh_token       ON user_sessions(refresh_token);
     CREATE INDEX IF NOT EXISTS idx_user_sessions_expires_at          ON user_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_user_sessions_last_used_at        ON user_sessions(last_used_at);
+    CREATE INDEX IF NOT EXISTS idx_invitations_created_at            ON invitations(created_at);
     CREATE INDEX IF NOT EXISTS idx_site_regions_region               ON site_regions(region);
     CREATE INDEX IF NOT EXISTS idx_notifications_user_id             ON notifications(user_id);
     CREATE INDEX IF NOT EXISTS idx_notifications_user_read           ON notifications(user_id, read_at);
     CREATE INDEX IF NOT EXISTS idx_notifications_created_at          ON notifications(created_at);
     CREATE INDEX IF NOT EXISTS idx_notification_prefs_user_id        ON notification_preferences(user_id);
+    CREATE INDEX IF NOT EXISTS idx_integration_sources_created_by   ON integration_sources(created_by);
+    CREATE INDEX IF NOT EXISTS idx_weekly_report_runs_started_at     ON weekly_report_runs(started_at);
 
   `)
 
@@ -281,5 +307,5 @@ export function ensureSchema() {
 
 // CLI: `npm run migrate` → tsx src/db/schema.ts
 if (process.argv[1]?.endsWith('schema.ts') || process.argv[1]?.endsWith('schema.js')) {
-  ensureSchema()
+  await ensureSchema()
 }

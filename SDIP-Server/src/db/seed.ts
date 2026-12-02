@@ -29,18 +29,18 @@ const FILENAME_TO_DATASET: Array<[RegExp, string]> = [
   [/top\s*event/i,           DATASETS.TOP_EVENT_GENERATORS],
 ]
 
-export function ensureSeed() {
+export async function ensureSeed() {
   const now = new Date().toISOString()
 
   // ----------------------------------------------------------------
   // 1. Decide whether this is a fresh install.
-  //    Fresh = no super admin yet. Demo rows are only inserted once.
+  //    Fresh = no user accounts yet. Existing accounts must not trigger demo data.
   // ----------------------------------------------------------------
-  const adminExists = db
-    .prepare('SELECT id FROM users WHERE id = ?')
-    .get(SUPER_ADMIN_ID) !== undefined
+  const hasUsers = (await db
+    .prepare('SELECT id FROM users LIMIT 1')
+    .get()) !== undefined
 
-  if (!adminExists) {
+  if (!hasUsers) {
     console.log('[seed] Fresh database — inserting demo user, datasets, and records.')
 
     const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD
@@ -50,38 +50,40 @@ export function ensureSeed() {
 
     const passwordHash = hashSync(seedAdminPassword, 10)
 
-    // INSERT OR IGNORE — safe on both fresh and existing DBs, and crucially
-    // it will NOT reset an existing password if the row is already present.
+    // ON CONFLICT DO NOTHING preserves existing user credentials on reruns.
     const insertUser = db.prepare(`
-      INSERT OR IGNORE INTO users (
+      INSERT INTO users (
         id, email, first_name, last_name, role, is_active,
         password_hash, must_change_password, created_at, updated_at
       ) VALUES (
         @id, @email, @first_name, @last_name, @role, 1,
         @password_hash, @must_change_password, @created_at, @updated_at
       )
+      ON CONFLICT DO NOTHING
     `)
 
     const insertDataset = db.prepare(`
-      INSERT OR IGNORE INTO datasets (
+      INSERT INTO datasets (
         id, name, description, status, created_by, created_at, updated_at
       ) VALUES (
         @id, @name, @description, 'ACTIVE', @created_by, @created_at, @updated_at
       )
+      ON CONFLICT DO NOTHING
     `)
 
     const insertFile = db.prepare(`
-      INSERT OR IGNORE INTO data_files (
+      INSERT INTO data_files (
         id, dataset_id, filename, file_type, file_size, uploaded_by,
         record_count, status, source, storage_path, uploaded_at, processed_at
       ) VALUES (
         @id, @dataset_id, @filename, @file_type, @file_size, @uploaded_by,
         @record_count, 'PROCESSED', 'LOCAL_DEMO', NULL, @uploaded_at, @processed_at
       )
+      ON CONFLICT DO NOTHING
     `)
 
     const insertRecord = db.prepare(`
-      INSERT OR IGNORE INTO processed_records (
+      INSERT INTO processed_records (
         id, dataset_id, source_file_id, source_row_number, record_date,
         agent, team, department, region, owner, status, category, value, quantity,
         raw_data, created_at
@@ -90,6 +92,7 @@ export function ensureSeed() {
         @agent, @team, @department, @region, @owner, @status, @category, @value, @quantity,
         @raw_data, @created_at
       )
+      ON CONFLICT DO NOTHING
     `)
 
     const demoRecords: Array<[
@@ -109,8 +112,8 @@ export function ensureSeed() {
       ['2026-04-14', 'Agent 005', 'Team C', 'Support',    'KwaZulu-Natal',  'Pending',   'Category C',  5600, 10],
     ]
 
-    const seedFresh = db.transaction(() => {
-      insertUser.run({
+    const seedFresh = db.transaction(async () => {
+      await insertUser.run({
         id: SUPER_ADMIN_ID,
         email: 'xolile@secutel.co.za',
         first_name: 'Xolile',
@@ -122,7 +125,7 @@ export function ensureSeed() {
         updated_at: now,
       })
 
-      insertDataset.run({
+      await insertDataset.run({
         id: DEMO_DATASET_ID,
         name: 'SDIP Local Demo',
         description: 'Controlled local development dataset for SDIP testing.',
@@ -132,7 +135,7 @@ export function ensureSeed() {
       })
 
       for (const d of DATASET_META) {
-        insertDataset.run({
+        await insertDataset.run({
           id: d.id,
           name: d.name,
           description: d.description,
@@ -142,7 +145,7 @@ export function ensureSeed() {
         })
       }
 
-      insertFile.run({
+      await insertFile.run({
         id: DEMO_FILE_ID,
         dataset_id: DEMO_DATASET_ID,
         filename: 'sdip-local-demo.csv',
@@ -154,9 +157,9 @@ export function ensureSeed() {
         processed_at: now,
       })
 
-      demoRecords.forEach((record, index) => {
+      for (const [index, record] of demoRecords.entries()) {
         const [record_date, agent, team, department, region, status, category, value, quantity] = record
-        insertRecord.run({
+        await insertRecord.run({
           id: `demo-${index}`,
           dataset_id: DEMO_DATASET_ID,
           source_file_id: DEMO_FILE_ID,
@@ -166,10 +169,10 @@ export function ensureSeed() {
           raw_data: JSON.stringify(record),
           created_at: now,
         })
-      })
+      }
     })
 
-    seedFresh()
+    await seedFresh()
   }
 
   // ----------------------------------------------------------------
@@ -177,9 +180,7 @@ export function ensureSeed() {
   //    Safe on every boot: `.all()` returns [] if the legacy
   //    dataset has no rows, so the loop is a no-op after first run.
   // ----------------------------------------------------------------
-  db.pragma('foreign_keys = OFF')
-
-  const filesNeedingMigration = db
+  const filesNeedingMigration = await db
     .prepare(`SELECT id, filename, dataset_id FROM data_files WHERE dataset_id = ?`)
     .all(LEGACY_TEST_DATASET_ID) as Array<{ id: string; filename: string; dataset_id: string }>
 
@@ -190,8 +191,8 @@ export function ensureSeed() {
   for (const f of filesNeedingMigration) {
     for (const [pattern, targetId] of FILENAME_TO_DATASET) {
       if (pattern.test(f.filename)) {
-        migrateFile.run(targetId, f.id)
-        migrateRecords.run(targetId, f.id)
+        await migrateFile.run(targetId, f.id)
+        await migrateRecords.run(targetId, f.id)
         console.log(`  migrated ${f.filename} → ${targetId}`)
         migrated++
         break
@@ -204,37 +205,45 @@ export function ensureSeed() {
   // ----------------------------------------------------------------
   const backfillOwners = db.prepare(`
     UPDATE processed_records
-    SET owner = COALESCE(
-      json_extract(raw_data, '$.Owner_Name'),
-      json_extract(raw_data, '$.owner_name'),
-      json_extract(raw_data, '$.Owner'),
-      json_extract(raw_data, '$.owner')
-    )
+    SET owner = CASE
+      WHEN pg_input_is_valid(raw_data, 'jsonb') THEN COALESCE(
+        raw_data::jsonb ->> 'Owner_Name',
+        raw_data::jsonb ->> 'owner_name',
+        raw_data::jsonb ->> 'Owner',
+        raw_data::jsonb ->> 'owner'
+      )
+      ELSE NULL
+    END
     WHERE owner IS NULL
-      AND json_valid(raw_data)
-      AND COALESCE(
-        json_extract(raw_data, '$.Owner_Name'),
-        json_extract(raw_data, '$.owner_name'),
-        json_extract(raw_data, '$.Owner'),
-        json_extract(raw_data, '$.owner')
-      ) IS NOT NULL
+      AND CASE
+        WHEN pg_input_is_valid(raw_data, 'jsonb') THEN COALESCE(
+          raw_data::jsonb ->> 'Owner_Name',
+          raw_data::jsonb ->> 'owner_name',
+          raw_data::jsonb ->> 'Owner',
+          raw_data::jsonb ->> 'owner'
+        ) IS NOT NULL
+        ELSE FALSE
+      END
   `)
 
-  const backfillResult = backfillOwners.run()
-
-  db.pragma('foreign_keys = ON')
+  const backfillResult = await backfillOwners.run()
 
   // ----------------------------------------------------------------
   // 4. Sync site → region mappings (idempotent).
   // ----------------------------------------------------------------
-  const mappingResult = syncAutoMappings()
+  const hasRecords = (await db
+    .prepare('SELECT id FROM processed_records LIMIT 1')
+    .get()) !== undefined
+  const mappingResult = hasRecords
+    ? await syncAutoMappings()
+    : { added: 0, skipped: 0, total: 0 }
 
   const counts = {
-    users:             (db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c,
-    datasets:          (db.prepare('SELECT COUNT(*) AS c FROM datasets').get() as { c: number }).c,
-    data_files:        (db.prepare('SELECT COUNT(*) AS c FROM data_files').get() as { c: number }).c,
-    processed_records: (db.prepare('SELECT COUNT(*) AS c FROM processed_records').get() as { c: number }).c,
-    owners:            (db.prepare(`SELECT COUNT(DISTINCT owner) AS c FROM processed_records WHERE owner IS NOT NULL`).get() as { c: number }).c,
+    users: (await db.prepare('SELECT COUNT(*) AS c FROM users').get() as { c: number }).c,
+    datasets: (await db.prepare('SELECT COUNT(*) AS c FROM datasets').get() as { c: number }).c,
+    data_files: (await db.prepare('SELECT COUNT(*) AS c FROM data_files').get() as { c: number }).c,
+    processed_records: (await db.prepare('SELECT COUNT(*) AS c FROM processed_records').get() as { c: number }).c,
+    owners: (await db.prepare(`SELECT COUNT(DISTINCT owner) AS c FROM processed_records WHERE owner IS NOT NULL`).get() as { c: number }).c,
   }
 
   console.log('SDIP development seed completed.')
@@ -246,7 +255,7 @@ export function ensureSeed() {
   console.log(`  files migrated:     ${migrated}`)
   console.log(`  owners backfilled:  ${backfillResult.changes}`)
   console.log(`  site_regions:       ${mappingResult.added} added, ${mappingResult.skipped} already mapped (${mappingResult.total} sites)`)
-  if (!adminExists) {
+  if (!hasUsers) {
     console.log(`  super admin:        xolile@secutel.co.za`)
     console.log('  initial password:   provided through SEED_ADMIN_PASSWORD')
   }
@@ -254,5 +263,5 @@ export function ensureSeed() {
 
 // CLI: `npm run seed` → tsx src/db/seed.ts
 if (process.argv[1]?.endsWith('seed.ts') || process.argv[1]?.endsWith('seed.js')) {
-  ensureSeed()
+  await ensureSeed()
 }

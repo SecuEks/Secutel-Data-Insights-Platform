@@ -272,8 +272,8 @@ export type CreateDataFileInput = {
   visibleAt?: string | null
 }
 
-export function createDataFile(input: CreateDataFileInput) {
-  db.prepare(`
+export async function createDataFile(input: CreateDataFileInput) {
+  await db.prepare(`
     INSERT INTO data_files (
       id, dataset_id, filename, file_type, file_size,
       uploaded_by, uploaded_by_id,
@@ -313,16 +313,16 @@ const SELECT_FILE = `
   LEFT JOIN users u ON u.id = df.uploaded_by_id
 `
 
-export function getDataFileById(id: string) {
+export async function getDataFileById(id: string) {
   return db.prepare(`${SELECT_FILE} WHERE df.id = ?`).get(id) as any
 }
 
-export function setDataFileDataset(fileId: string, datasetId: string) {
-  db.prepare(`UPDATE data_files SET dataset_id = ? WHERE id = ?`).run(datasetId, fileId)
+export async function setDataFileDataset(fileId: string, datasetId: string) {
+  await db.prepare(`UPDATE data_files SET dataset_id = ? WHERE id = ?`).run(datasetId, fileId)
   return getDataFileById(fileId)
 }
 
-export function listVisibleDataFiles(userId: string, isAdmin: boolean) {
+export async function listVisibleDataFiles(userId: string, isAdmin: boolean) {
   if (isAdmin) {
     return db.prepare(`${SELECT_FILE} ORDER BY df.uploaded_at DESC`).all()
   }
@@ -335,11 +335,11 @@ export function listVisibleDataFiles(userId: string, isAdmin: boolean) {
   `).all(userId, now)
 }
 
-export function listAllDataFiles() {
+export async function listAllDataFiles() {
   return db.prepare(`${SELECT_FILE} ORDER BY df.uploaded_at DESC`).all()
 }
 
-export function listDataFilesByDataset(datasetId: string) {
+export async function listDataFilesByDataset(datasetId: string) {
   return db.prepare(`${SELECT_FILE} WHERE df.dataset_id = ? ORDER BY df.uploaded_at DESC`).all(datasetId)
 }
 
@@ -362,12 +362,12 @@ export type InsertProcessedRecordInput = {
   createdAt: string
 }
 
-export function markDataFileProcessing(id: string) {
-  db.prepare(`UPDATE data_files SET status = 'PROCESSING', error_message = NULL WHERE id = ?`).run(id)
+export async function markDataFileProcessing(id: string) {
+  await db.prepare(`UPDATE data_files SET status = 'PROCESSING', error_message = NULL WHERE id = ?`).run(id)
 }
 
-export function markDataFileProcessed(id: string, recordCount: number, warnings?: string[]) {
-  db.prepare(`
+export async function markDataFileProcessed(id: string, recordCount: number, warnings?: string[]) {
+  await db.prepare(`
     UPDATE data_files
     SET status = 'PROCESSED', record_count = ?, warnings = ?,
         processed_at = ?, error_message = NULL
@@ -380,15 +380,15 @@ export function markDataFileProcessed(id: string, recordCount: number, warnings?
   )
 }
 
-export function markDataFileFailed(id: string, message: string) {
-  db.prepare(`
+export async function markDataFileFailed(id: string, message: string) {
+  await db.prepare(`
     UPDATE data_files
     SET status = 'FAILED', error_message = ?, processed_at = ?
     WHERE id = ?
   `).run(message, new Date().toISOString(), id)
 }
 
-export function replaceProcessedRecords(sourceFileId: string, records: InsertProcessedRecordInput[]): number {
+export async function replaceProcessedRecords(sourceFileId: string, records: InsertProcessedRecordInput[]): Promise<number> {
   const deleteStmt = db.prepare(`DELETE FROM processed_records WHERE source_file_id = ?`)
   const insertStmt = db.prepare(`
     INSERT INTO processed_records (
@@ -402,9 +402,9 @@ export function replaceProcessedRecords(sourceFileId: string, records: InsertPro
     )
   `)
 
-  const tx = db.transaction((fileId: string, rows: InsertProcessedRecordInput[]) => {
-    deleteStmt.run(fileId)
-    for (const row of rows) insertStmt.run(row)
+  const tx = db.transaction(async (fileId: string, rows: InsertProcessedRecordInput[]) => {
+    await deleteStmt.run(fileId)
+    for (const row of rows) await insertStmt.run(row)
     return rows.length
   })
 
@@ -429,41 +429,19 @@ export function replaceProcessedRecords(sourceFileId: string, records: InsertPro
 //   return tx(id)
 // }
 
-export function deleteDataFileWithRecords(id: string): boolean {
-  // Turn FK enforcement off for this transaction.
-  // We null out references ourselves and delete children in the right order,
-  // so no dangling FK should be possible. But if there's an unexpected
-  // reference elsewhere, we don't want to fail the whole delete.
-  const fkWasOn = db.pragma('foreign_keys', { simple: true })
-  db.pragma('foreign_keys = OFF')
+export async function deleteDataFileWithRecords(id: string): Promise<boolean> {
+  const tx = db.transaction(async (fileId: string) => {
+    await db.prepare(`UPDATE reports SET file_id = NULL WHERE file_id = ?`).run(fileId)
+    await db.prepare(`UPDATE reports SET secondary_file_id = NULL WHERE secondary_file_id = ?`).run(fileId)
+    await db.prepare(`DELETE FROM processed_records WHERE source_file_id = ?`).run(fileId)
+    const result = await db.prepare(`DELETE FROM data_files WHERE id = ?`).run(fileId)
+    return result.changes > 0
+  })
 
-  try {
-    const tx = db.transaction((fileId: string) => {
-      // Null out any report references (with try/catch for absent columns)
-      try {
-        db.prepare(`UPDATE reports SET file_id = NULL WHERE file_id = ?`).run(fileId)
-      } catch { /* column may not exist */ }
-
-      try {
-        db.prepare(`UPDATE reports SET secondary_file_id = NULL WHERE secondary_file_id = ?`).run(fileId)
-      } catch { /* column may not exist */ }
-
-      // Delete dependent records
-      db.prepare(`DELETE FROM processed_records WHERE source_file_id = ?`).run(fileId)
-
-      // Delete the file itself
-      const r = db.prepare(`DELETE FROM data_files WHERE id = ?`).run(fileId)
-      return r.changes > 0
-    })
-
-    return tx(id)
-  } finally {
-    // Always restore FK enforcement, whatever happened
-    db.pragma(`foreign_keys = ${fkWasOn ? 'ON' : 'OFF'}`)
-  }
+  return tx(id)
 }
 
-export function getDataFileStoragePath(id: string): string | null {
-  const row = db.prepare(`SELECT storage_path FROM data_files WHERE id = ?`).get(id) as any
+export async function getDataFileStoragePath(id: string): Promise<string | null> {
+  const row = await db.prepare(`SELECT storage_path FROM data_files WHERE id = ?`).get(id) as any
   return row?.storage_path ?? null
 }

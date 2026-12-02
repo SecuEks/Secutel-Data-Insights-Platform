@@ -1,0 +1,23 @@
+[Unit]
+Description=Secutel Data Insight Platform API
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=sdip
+Group=sdip
+WorkingDirectory=/opt/sdip/SDIP-Server
+EnvironmentFile=/etc/sdip/sdip-server.env
+ExecStart=/usr/bin/node /opt/sdip/SDIP-Server/dist/server.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/sdip/SDIP-Server/data
+
+[Install]
+WantedBy=multi-user.target

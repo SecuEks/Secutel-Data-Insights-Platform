@@ -6,7 +6,6 @@ import { db } from '../../db/client.js'
 import { listDatasets } from '../../db/repositories/dataset.repository.js'
 import { listDataFilesByDataset } from '../data/data.repository.js'
 import { buildReport, listRegionsForDataset } from './report.service.js'
-import type { ReportType } from './report-profile.service.js'
 import {
   createReport,
   deleteReport,
@@ -18,6 +17,20 @@ import type { CleaningMode, ReportFilters } from './report.types.js'
 import { recordAudit } from '../audit/audit.service.js'
 import { notify } from '../notifications/notification.service.js'
 import { NOTIFICATION_EVENTS } from '../notifications/notification.types.js'
+import { getAppSettings, type ReportFamily } from '../settings/settings.service.js'
+
+const BUILT_IN_REPORT_TYPES = new Set([
+  'VV_MAINTENANCE',
+  'INACTIVE_CAMERAS',
+  'CONFIGURATION_ERRORS',
+])
+
+function parseFamilySnapshot(raw: unknown): ReportFamily | undefined {
+  if (!raw) return undefined
+  if (typeof raw === 'object') return raw as ReportFamily
+  if (typeof raw === 'string') return JSON.parse(raw) as ReportFamily
+  throw new Error('Saved report family configuration is invalid')
+}
 
 function parseStoredFilters(raw: unknown): ReportFilters | undefined {
   if (!raw) return undefined
@@ -46,14 +59,23 @@ export async function reportRoutes(app: FastifyInstance) {
     async (request, reply) => {
       try {
         const { datasetId } = request.query as { datasetId?: string }
+        const settings = await getAppSettings()
         const reportTypes = [
           { id: 'VV_MAINTENANCE', name: 'VV Maintenance' },
           { id: 'INACTIVE_CAMERAS', name: 'Inactive Cameras' },
           { id: 'CONFIGURATION_ERRORS', name: 'Configuration Errors' },
+          ...settings.reportFamilies
+            .filter((family) => family.enabled)
+            .map((family) => ({
+              id: family.id,
+              name: family.name,
+              datasetId: family.datasetId,
+              dynamic: true,
+            })),
         ]
-        const datasets = listDatasets()
-        const files = datasetId ? listDataFilesByDataset(datasetId) : []
-        const regions = datasetId ? listRegionsForDataset(datasetId) : []
+        const datasets = await listDatasets()
+        const files = datasetId ? await listDataFilesByDataset(datasetId) : []
+        const regions = datasetId ? await listRegionsForDataset(datasetId) : []
         return reply.send({ data: { reportTypes, datasets, files, regions } })
       } catch (error) {
         return reply.code(500).send({ error: 'Failed to load options' })
@@ -81,7 +103,7 @@ export async function reportRoutes(app: FastifyInstance) {
       const requiredPermission = previewOnly
         ? PERMISSIONS.PREVIEW_REPORTS
         : PERMISSIONS.GENERATE_REPORTS
-      const permissionRow = db.prepare(`
+      const permissionRow = await db.prepare(`
         SELECT role, permissions_override, is_active, deleted_at
         FROM users
         WHERE id = ?
@@ -135,21 +157,21 @@ export async function reportRoutes(app: FastifyInstance) {
           .send({ error: 'Previous week file is required for Configuration Errors' })
       }
 
-      const validReportTypes: ReportType[] = [
-        'VV_MAINTENANCE',
-        'INACTIVE_CAMERAS',
-        'CONFIGURATION_ERRORS',
-      ]
-      if (!validReportTypes.includes(reportType as ReportType)) {
+      const settings = await getAppSettings()
+      const family = settings.reportFamilies.find((item) => item.id === reportType)
+      if (
+        !BUILT_IN_REPORT_TYPES.has(reportType) &&
+        (!family?.enabled || family.datasetId !== datasetId)
+      ) {
         return reply
           .code(400)
-          .send({ error: `Unsupported report type: ${reportType}` })
+          .send({ error: `Unsupported report type or dataset for report family: ${reportType}` })
       }
 
       try {
         const filters = parseStoredFilters(body.filters)
-        const result = buildReport(
-          reportType as ReportType,
+        const result = await buildReport(
+          reportType,
           datasetId,
           fileId,
           cleaningMode,
@@ -157,13 +179,14 @@ export async function reportRoutes(app: FastifyInstance) {
           body.period_from,
           body.period_to,
           secondaryFileId,
+          family,
         )
 
         if (previewOnly) {
           return reply.code(200).send({ data: { report: null, result } })
         }
 
-        const savedReport = createReport({
+        const savedReport = await createReport({
           name: title,
           reportType,
           datasetId,
@@ -174,13 +197,14 @@ export async function reportRoutes(app: FastifyInstance) {
           periodStart: result.periodStart || null,
           periodEnd: result.periodEnd || null,
           cleaningMode,
+          reportFamilyConfig: family ?? null,
         })
 
         if (!savedReport) {
           return reply.code(500).send({ error: 'Failed to save report' })
         }
 
-        recordAudit({
+        await recordAudit({
           userId: user.sub,
           action: 'report.generate',
           entityType: 'report',
@@ -194,7 +218,9 @@ export async function reportRoutes(app: FastifyInstance) {
           title: 'Report generated',
           body: `Your "${title}" report is ready.`,
           link: '/reports',
-        }).catch(() => {})
+        }).catch((error) => {
+          request.log.error({ error }, 'Report generated but notification failed')
+        })
 
         return reply.code(201).send({ data: { report: savedReport, result } })
       } catch (error) {
@@ -216,7 +242,16 @@ export async function reportRoutes(app: FastifyInstance) {
     async (request, reply) => {
       try {
         const { limit } = request.query as { limit?: string }
-        return reply.send({ data: listReports(limit ? Number(limit) : 50) })
+        const reports = await listReports(limit ? Number(limit) : 50)
+        return reply.send({
+          data: reports.map(({ report_family_config: familyConfig, ...report }) => {
+            const family = parseFamilySnapshot(familyConfig)
+            return {
+              ...report,
+              report_type_name: family?.name ?? report.report_type,
+            }
+          }),
+        })
       } catch (error) {
         return reply.code(500).send({ error: 'Failed to list reports' })
       }
@@ -232,10 +267,10 @@ export async function reportRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { reportId } = request.params as { reportId: string }
       try {
-        const existing = getReportById(reportId)
+        const existing = await getReportById(reportId)
         if (!existing) return reply.code(404).send({ error: 'Not found' })
-        deleteReport(reportId)
-        recordAudit({
+        await deleteReport(reportId)
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'report.delete',
           entityType: 'report',
@@ -266,23 +301,24 @@ export async function reportRoutes(app: FastifyInstance) {
       }
 
       try {
-        const savedReport = getReportById(reportId)
+        const savedReport = await getReportById(reportId)
         if (!savedReport) return reply.code(404).send({ error: 'Not found' })
 
-        const report = buildReport(
-          savedReport.report_type as ReportType,
-          savedReport.dataset_id as string,
-          savedReport.file_id as string | undefined,
+        const report = await buildReport(
+          savedReport.report_type,
+          savedReport.dataset_id,
+          savedReport.file_id ?? undefined,
           (savedReport.cleaning_mode as CleaningMode) || 'CLEAN',
-          parseStoredFilters((savedReport as any).filters),
+          parseStoredFilters(savedReport.filters),
           savedReport.period_start || undefined,
           savedReport.period_end || undefined,
-          (savedReport as any).secondary_file_id || undefined,
+          savedReport.secondary_file_id || undefined,
+          parseFamilySnapshot(savedReport.report_family_config),
         )
 
         const exportResult = await exportReport(report, normalizedFormat)
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'report.export',
           entityType: 'report',
@@ -316,18 +352,19 @@ export async function reportRoutes(app: FastifyInstance) {
     async (request, reply) => {
       const { reportId } = request.params as { reportId: string }
       try {
-        const savedReport = getReportById(reportId)
+        const savedReport = await getReportById(reportId)
         if (!savedReport) return reply.code(404).send({ error: 'Not found' })
 
-        const model = buildReport(
-          savedReport.report_type as ReportType,
-          savedReport.dataset_id as string,
-          savedReport.file_id as string | undefined,
+        const model = await buildReport(
+          savedReport.report_type,
+          savedReport.dataset_id,
+          savedReport.file_id ?? undefined,
           (savedReport.cleaning_mode as CleaningMode) || 'CLEAN',
-          parseStoredFilters((savedReport as any).filters),
+          parseStoredFilters(savedReport.filters),
           savedReport.period_start || undefined,
           savedReport.period_end || undefined,
-          (savedReport as any).secondary_file_id || undefined,
+          savedReport.secondary_file_id || undefined,
+          parseFamilySnapshot(savedReport.report_family_config),
         )
 
         return reply.send({ data: { report: savedReport, model } })

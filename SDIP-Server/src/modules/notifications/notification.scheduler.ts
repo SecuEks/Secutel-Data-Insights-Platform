@@ -5,6 +5,7 @@ import { createReport } from '../reports/report.repository.js'
 import type { ReportType } from '../reports/report-profile.service.js'
 import { notify } from './notification.service.js'
 import { NOTIFICATION_EVENTS } from './notification.types.js'
+import { runDataRetention } from '../data/retention.service.js'
 import {
   fireReminder,
   listEnabledReminders,
@@ -78,14 +79,14 @@ function mondayDate(date: string): string {
   return current.toISOString().slice(0, 10)
 }
 
-function findLatestFiles(datasetName: string) {
-  const dataset = db.prepare(`
+async function findLatestFiles(datasetName: string) {
+  const dataset = await db.prepare(`
     SELECT id FROM datasets
     WHERE lower(trim(name)) = lower(trim(?)) AND status = 'ACTIVE'
     LIMIT 1
   `).get(datasetName) as { id: string } | undefined
   if (!dataset) return null
-  const files = db.prepare(`
+  const files = await db.prepare(`
     SELECT id, filename
     FROM data_files
     WHERE dataset_id = ? AND status = 'PROCESSED' AND record_count > 0
@@ -95,8 +96,8 @@ function findLatestFiles(datasetName: string) {
   return { datasetId: dataset.id, files }
 }
 
-function activeServiceDeskUsers(): Array<{ id: string }> {
-  return db.prepare(`
+async function activeServiceDeskUsers(): Promise<Array<{ id: string }>> {
+  return await db.prepare(`
     SELECT id FROM users
     WHERE upper(role) = 'SERVICE_DESK' AND is_active = 1 AND deleted_at IS NULL
     ORDER BY lower(email), id
@@ -112,26 +113,26 @@ async function runMondayReports(local: LocalTime): Promise<void> {
   if (local.weekday !== 1 || local.time < '09:00') return
   const weekStart = mondayDate(local.date)
   const now = new Date().toISOString()
-  const claimed = db.prepare(`
+  const claimed = await db.prepare(`
     INSERT INTO weekly_report_runs (week_start, status, started_at)
     VALUES (?, 'RUNNING', ?)
     ON CONFLICT(week_start) DO UPDATE SET
       status = 'RUNNING', started_at = ?, completed_at = NULL, detail = NULL
     WHERE weekly_report_runs.status = 'FAILED'
       OR (weekly_report_runs.status = 'RUNNING'
-        AND datetime(weekly_report_runs.started_at) < datetime('now', '-15 minutes'))
+        AND weekly_report_runs.started_at < NOW() - INTERVAL '15 minutes')
   `).run(weekStart, now, now)
   if (claimed.changes === 0) return
 
   const details: string[] = []
   try {
-  const users = activeServiceDeskUsers()
+  const users = await activeServiceDeskUsers()
   const mondayIndex = weekNumber(weekStart)
 
   if (users.length === 0) {
     const message = 'No active Service Desk users were available for assignment.'
     details.push(message)
-    const admins = db.prepare(`
+    const admins = await db.prepare(`
       SELECT id FROM users
       WHERE upper(role) IN ('SUPER_ADMIN', 'ADMIN') AND is_active = 1 AND deleted_at IS NULL
     `).all() as Array<{ id: string }>
@@ -149,7 +150,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
       const assigneeIndex = ((mondayIndex + index) % users.length + users.length) % users.length
       const assignee = users[assigneeIndex]
       if (!assignee) continue
-      const source = findLatestFiles(report.dataset)
+      const source = await findLatestFiles(report.dataset)
       const files = source?.files ?? []
       const requiredFiles = report.type === 'CONFIGURATION_ERRORS' ? 2 : 1
       if (files.length < requiredFiles) {
@@ -174,7 +175,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
           throw new Error('Required processed source files are unavailable.')
         }
         const reportName = `${report.title} - Weekly ${weekStart}`
-        const existing = db.prepare(`
+        const existing = await db.prepare(`
           SELECT id FROM reports
           WHERE name = ? AND report_type = ? AND created_by = ?
           LIMIT 1
@@ -190,7 +191,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
           })
           continue
         }
-        const result = buildReport(
+        const result = await buildReport(
           report.type,
           source.datasetId,
           primaryFile.id,
@@ -200,7 +201,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
           undefined,
           secondaryFile?.id,
         )
-        const saved = createReport({
+        const saved = await createReport({
           name: reportName,
           reportType: report.type,
           datasetId: result.datasetId,
@@ -213,7 +214,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
           cleaningMode: 'CLEAN',
         })
         if (!saved) throw new Error('Report could not be saved.')
-        recordAudit({
+        await recordAudit({
           userId: assignee.id,
           action: 'report.weekly.generate',
           entityType: 'report',
@@ -244,7 +245,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
   }
 
   } catch (error) {
-    db.prepare(`
+    await db.prepare(`
       UPDATE weekly_report_runs
       SET status = 'FAILED', completed_at = ?, detail = ?
       WHERE week_start = ?
@@ -256,7 +257,7 @@ async function runMondayReports(local: LocalTime): Promise<void> {
     throw error
   }
 
-  db.prepare(`
+  await db.prepare(`
     UPDATE weekly_report_runs
     SET status = 'COMPLETED', completed_at = ?, detail = ?
     WHERE week_start = ?
@@ -265,20 +266,36 @@ async function runMondayReports(local: LocalTime): Promise<void> {
 
 async function runSchedulerTick(now = new Date()): Promise<void> {
   const local = getLocalTime(now)
-  for (const reminder of listEnabledReminders()) {
+  for (const reminder of await listEnabledReminders()) {
     const occurrenceDate = getDueReminderOccurrence(reminder, local)
-    if (occurrenceDate) fireReminder(reminder, occurrenceDate)
+    if (occurrenceDate) await fireReminder(reminder, occurrenceDate)
   }
   await runMondayReports(local)
 }
 
 export function startNotificationScheduler(): () => void {
   let running = false
+  let lastRetentionDate: string | null = null
   const tick = async () => {
     if (running) return
     running = true
     try {
-      await runSchedulerTick()
+      const now = new Date()
+      const local = getLocalTime(now)
+      if (local.time >= '02:00' && lastRetentionDate !== local.date) {
+        try {
+          const result = await runDataRetention(now)
+          lastRetentionDate = local.date
+          console.info(
+            `[retention] pruned records=${result.records}, files=${result.files}, reports=${result.reports}, ` +
+            `auditLogs=${result.auditLogs}, notifications=${result.notifications}, invitations=${result.invitations}, ` +
+            `sessions=${result.sessions}, weeklyRuns=${result.weeklyRuns}; cutoff=${result.cutoff}`,
+          )
+        } catch (error) {
+          console.error('[retention] daily cleanup failed:', error)
+        }
+      }
+      await runSchedulerTick(now)
     } catch (error) {
       console.error('[notifications] scheduler tick failed:', error)
     } finally {

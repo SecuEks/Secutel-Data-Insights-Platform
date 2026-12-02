@@ -135,7 +135,7 @@ export async function userRoutes(app: FastifyInstance) {
         return reply.code(404).send({ error: 'User not found' })
       }
 
-      recordAudit({
+      await recordAudit({
         userId: request.user.sub,
         action: 'user.profile.update',
         entityType: 'user',
@@ -195,7 +195,7 @@ export async function userRoutes(app: FastifyInstance) {
           .send({ error: messages[result.reason] ?? 'Could not update password' })
       }
 
-      recordAudit({
+      await recordAudit({
         userId: request.user.sub,
         action: 'user.password.change',
         entityType: 'user',
@@ -245,7 +245,7 @@ export async function userRoutes(app: FastifyInstance) {
           .send({ error: messages[result.reason] ?? 'Upload failed' })
       }
 
-      recordAudit({
+      await recordAudit({
         userId: request.user.sub,
         action: 'user.avatar.update',
         entityType: 'user',
@@ -263,7 +263,7 @@ export async function userRoutes(app: FastifyInstance) {
     async (request) => {
       await removeMyAvatar(request.user.sub)
 
-      recordAudit({
+      await recordAudit({
         userId: request.user.sub,
         action: 'user.avatar.remove',
         entityType: 'user',
@@ -362,7 +362,7 @@ export async function userRoutes(app: FastifyInstance) {
         })
       }
 
-      const actor = db
+      const actor = await db
         .prepare('SELECT role FROM users WHERE id = ?')
         .get(request.user.sub) as { role: string } | undefined
       if (!actor || !canAssignRole(actor.role, result.data.role)) {
@@ -377,7 +377,7 @@ export async function userRoutes(app: FastifyInstance) {
       try {
         const { user, temporaryPassword } = await service.createUser(result.data)
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'user.create',
           entityType: 'user',
@@ -422,7 +422,7 @@ export async function userRoutes(app: FastifyInstance) {
         })
       }
 
-      const actor = db
+      const actor = await db
         .prepare('SELECT role FROM users WHERE id = ?')
         .get(request.user.sub) as { role: string } | undefined
       if (!actor || !canAssignRole(actor.role, result.data.role)) {
@@ -440,7 +440,7 @@ export async function userRoutes(app: FastifyInstance) {
           result.data,
         )
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'user.role_change',
           entityType: 'user',
@@ -491,7 +491,7 @@ export async function userRoutes(app: FastifyInstance) {
           result.data.reason,
         )
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'user.delete',
           entityType: 'user',
@@ -531,7 +531,7 @@ export async function userRoutes(app: FastifyInstance) {
       try {
         const user = await service.reinstateUser(id)
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'user.reinstate',
           entityType: 'user',
@@ -573,7 +573,7 @@ export async function userRoutes(app: FastifyInstance) {
       try {
         const temporaryPassword = await service.resetUserPassword(id)
 
-        recordAudit({
+        await recordAudit({
           userId: request.user?.sub ?? null,
           action: 'user.password_reset',
           entityType: 'user',

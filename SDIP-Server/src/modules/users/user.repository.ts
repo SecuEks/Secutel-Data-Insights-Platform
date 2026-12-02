@@ -74,12 +74,12 @@ class UserRepository {
       ? `SELECT ${SELECT_COLUMNS} FROM users ORDER BY created_at ASC`
       : `SELECT ${SELECT_COLUMNS} FROM users WHERE deleted_at IS NULL ORDER BY created_at ASC`
 
-    const rows = db.prepare(sql).all() as UserRow[]
+    const rows = await db.prepare(sql).all() as UserRow[]
     return rows.map(toUser)
   }
 
   async findById(id: string): Promise<User | null> {
-    const row = db
+    const row = await db
       .prepare(`SELECT ${SELECT_COLUMNS} FROM users WHERE id = ?`)
       .get(id) as UserRow | undefined
 
@@ -89,7 +89,7 @@ class UserRepository {
   async findByEmail(email: string): Promise<User | null> {
     const normalized = email.trim().toLowerCase()
 
-    const row = db
+    const row = await db
       .prepare(
         `SELECT ${SELECT_COLUMNS} FROM users WHERE LOWER(email) = ?`,
       )
@@ -107,7 +107,7 @@ class UserRepository {
     const now = new Date().toISOString()
     const email = input.email.trim().toLowerCase()
 
-    db.prepare(`
+    await db.prepare(`
       INSERT INTO users (
         id, email, first_name, last_name, role, permissions_override,
         password_hash, must_change_password, is_active, created_at, updated_at
@@ -159,7 +159,7 @@ class UserRepository {
 
     params.push(id)
 
-    const result = db
+    const result = await db
       .prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`)
       .run(...params)
 
@@ -189,7 +189,7 @@ class UserRepository {
   ): Promise<User | null> {
     const now = new Date().toISOString()
 
-    const result = db
+    const result = await db
       .prepare(`
         UPDATE users
         SET is_active = 0,
@@ -207,7 +207,7 @@ class UserRepository {
   async reinstate(id: string): Promise<User | null> {
     const now = new Date().toISOString()
 
-    const result = db
+    const result = await db
       .prepare(`
         UPDATE users
         SET is_active = 1,
@@ -225,14 +225,14 @@ class UserRepository {
   async recordLogin(id: string): Promise<void> {
     const now = new Date().toISOString()
 
-    db.prepare(
+    await db.prepare(
       `UPDATE users SET last_login_at = ? WHERE id = ?`,
     ).run(now, id)
   }
     async findByIdWithPassword(id: string): Promise<
     (User & { passwordHash: string | null; mustChangePassword: boolean }) | null
   > {
-    const row = db
+    const row = await db
       .prepare(`
         SELECT ${SELECT_COLUMNS}, password_hash, must_change_password
         FROM users
@@ -271,7 +271,7 @@ class UserRepository {
       params.lastName = input.lastName.trim()
     }
 
-    const result = db
+    const result = await db
       .prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = @id`)
       .run(params)
 
@@ -281,7 +281,7 @@ class UserRepository {
 
     async adminResetPassword(id: string, hash: string): Promise<boolean> {
     const now = new Date().toISOString()
-    const result = db
+    const result = await db
       .prepare(`
         UPDATE users
         SET password_hash = ?,
@@ -297,7 +297,7 @@ class UserRepository {
   async updatePasswordHash(id: string, hash: string): Promise<boolean> {
     const now = new Date().toISOString()
 
-    const result = db
+    const result = await db
       .prepare(`
         UPDATE users
         SET password_hash = ?,
@@ -313,7 +313,7 @@ class UserRepository {
   async updateAvatarPath(id: string, path: string | null): Promise<User | null> {
     const now = new Date().toISOString()
 
-    const result = db
+    const result = await db
       .prepare(`UPDATE users SET avatar_path = ?, updated_at = ? WHERE id = ?`)
       .run(path, now, id)
 
@@ -322,7 +322,7 @@ class UserRepository {
   }
 
   async getAvatarPath(id: string): Promise<string | null> {
-    const row = db
+    const row = await db
       .prepare(`SELECT avatar_path FROM users WHERE id = ?`)
       .get(id) as { avatar_path: string | null } | undefined
 

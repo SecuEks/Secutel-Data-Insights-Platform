@@ -42,9 +42,9 @@ export async function notify(input: {
   const unique = Array.from(new Set(userIds)).filter(Boolean)
 
   for (const userId of unique) {
-    if (!isEnabled(userId, input.eventType)) continue
+    if (!await isEnabled(userId, input.eventType)) continue
 
-    insertNotification({
+    await insertNotification({
       userId,
       eventType: input.eventType,
       title: input.title,
@@ -54,56 +54,67 @@ export async function notify(input: {
   }
 }
 
-export function list(
+export async function list(
   userId: string,
   opts: { limit?: number; offset?: number } = {},
-) {
+): Promise<{
+  notifications: Awaited<ReturnType<typeof listNotifications>>
+  total: number
+  unread: number
+  limit: number
+  offset: number
+}> {
   const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100)
   const offset = Math.max(opts.offset ?? 0, 0)
 
+  const [notifications, total, unread] = await Promise.all([
+    listNotifications(userId, limit, offset),
+    countNotifications(userId),
+    countUnread(userId),
+  ])
   return {
-    notifications: listNotifications(userId, limit, offset),
-    total: countNotifications(userId),
-    unread: countUnread(userId),
+    notifications,
+    total,
+    unread,
     limit,
     offset,
   }
 }
 
-export function unreadCount(userId: string) {
-  return { unread: countUnread(userId) }
+export async function unreadCount(userId: string) {
+  return { unread: await countUnread(userId) }
 }
 
-export function readOne(userId: string, id: string) {
-  const changed = markRead(userId, id)
+export async function readOne(userId: string, id: string) {
+  const changed = await markRead(userId, id)
   return { changed }
 }
 
-export function readAll(userId: string) {
-  const changed = markAllRead(userId)
+export async function readAll(userId: string) {
+  const changed = await markAllRead(userId)
   return { changed }
 }
 
-export function dismiss(userId: string, id: string) {
-  const removed = deleteNotification(userId, id)
+export async function dismiss(userId: string, id: string) {
+  const removed = await deleteNotification(userId, id)
   return { removed }
 }
 
-export function clearRead(userId: string) {
-  const removed = deleteAllRead(userId)
+export async function clearRead(userId: string) {
+  const removed = await deleteAllRead(userId)
   return { removed }
 }
 
-export function preferences(userId: string) {
-  return { preferences: getPreferences(userId) }
+export async function preferences(userId: string) {
+  return { preferences: await getPreferences(userId) }
 }
 
-export function updatePreferences(
+export async function updatePreferences(
   userId: string,
   updates: Array<{ eventType: NotificationEventType; enabled: boolean }>,
 ) {
   for (const u of updates) {
-    setPreference(userId, u.eventType, u.enabled)
+    await setPreference(userId, u.eventType, u.enabled)
   }
-  return { preferences: getPreferences(userId) }
+  return { preferences: await getPreferences(userId) }
 }

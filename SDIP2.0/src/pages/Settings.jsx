@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Settings, Shield, Save, Sliders, Activity, CheckCircle2,
-  MapPin, Search, RefreshCw, Plus, Database, FileWarning, LockKeyhole
+  MapPin, Search, RefreshCw, Plus, Database, FileWarning, LockKeyhole, FilePlus2
 } from "lucide-react";
 import PageHeader from "@/components/sdip/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -13,10 +13,12 @@ import { useToast } from "@/components/ui/use-toast";
 import { apiRequest } from "@/api/apiClient";
 import useTablePagination from "@/hooks/useTablePagination";
 import TablePagination from "@/components/ui/table-pagination";
+import ReportFamiliesSettings from "@/components/settings/ReportFamiliesSettings";
 
 const TABS = [
   { id: "general", label: "General", icon: Settings, desc: "Platform configuration" },
   { id: "rules", label: "Business Rules", icon: Sliders, desc: "Report thresholds & exclusions" },
+  { id: "report-families", label: "Report Families", icon: FilePlus2, desc: "Create configurable report types" },
   { id: "sites", label: "Site Regions", icon: MapPin, desc: "Upload site mappings" },
   { id: "system", label: "System & Errors", icon: Activity, desc: "Health and failure logs" },
   { id: "security", label: "Security", icon: Shield, desc: "Authentication policy" },
@@ -35,8 +37,10 @@ export default function SettingsPage() {
   const [rulesForm, setRulesForm] = useState({
     vv_threshold: 5,
     inactive_top_n: 15,
+    inactive_exclude_field: "Device_Name",
     inactive_exclude_regex: "CCTV",
   });
+  const [customRules, setCustomRules] = useState([]);
 
   const settingsQuery = useQuery({
     queryKey: ["app-settings"],
@@ -55,18 +59,44 @@ export default function SettingsPage() {
     queryFn: () => apiRequest("/api/settings/system").then((response) => response.data),
     refetchInterval: activeTab === "system" ? 30000 : false,
   });
+  const businessRuleSourcesQuery = useQuery({
+    queryKey: ["business-rule-sources"],
+    queryFn: () => apiRequest("/api/settings/business-rule-sources").then((response) => response.data),
+    enabled: activeTab === "rules" || activeTab === "report-families",
+  });
 
   const savedSettings = settingsQuery.data?.settings;
   const sites = sitesQuery.data?.data || [];
   const regions = sitesQuery.data?.regions || [];
+  const ruleSources = businessRuleSourcesQuery.data || [];
+  const ruleDatasets = [...new Map(
+    ruleSources
+      .filter((source) => source.datasetId)
+      .map((source) => [source.datasetId, { datasetId: source.datasetId, datasetName: source.datasetName || source.datasetId }]),
+  ).values()].sort((a, b) => a.datasetName.localeCompare(b.datasetName));
+  const availableRuleColumns = [...new Set(ruleSources.flatMap((source) => source.columns || []))].sort((a, b) => a.localeCompare(b));
+  const getRuleDatasetId = (rule) =>
+    rule.datasetId || ruleSources.find((source) => source.fileId === rule.fileId)?.datasetId || "";
+  const getRuleSheets = (datasetId) => [...new Set(
+    ruleSources
+      .filter((source) => source.datasetId === datasetId && source.sheetName)
+      .map((source) => source.sheetName),
+  )].sort((a, b) => a.localeCompare(b));
+  const getRuleColumns = (datasetId, sheetName) => [...new Set(
+    ruleSources
+      .filter((source) => source.datasetId === datasetId && (!sheetName || source.sheetName === sheetName))
+      .flatMap((source) => source.columns || []),
+  )].sort((a, b) => a.localeCompare(b));
 
   useEffect(() => {
     if (!savedSettings) return;
     setRulesForm({
       vv_threshold: savedSettings.thresholds?.VV_MAINTENANCE ?? 5,
       inactive_top_n: savedSettings.thresholds?.INACTIVE_CAMERAS ?? 15,
+      inactive_exclude_field: savedSettings.excludeRules?.INACTIVE_CAMERAS?.[0]?.field ?? "Device_Name",
       inactive_exclude_regex: savedSettings.excludeRules?.INACTIVE_CAMERAS?.[0]?.match ?? "",
     });
+    setCustomRules(savedSettings.customRules || []);
     setRegionOwners(savedSettings.regionSeniorOwners || {});
   }, [savedSettings]);
 
@@ -88,9 +118,11 @@ export default function SettingsPage() {
         body: JSON.stringify(body),
       });
       await queryClient.invalidateQueries({ queryKey: ["app-settings"] });
-      toast({ title: successTitle, description: "Changes apply to new reports and mapping updates." });
+      toast({ title: successTitle, description: "Saved configuration will be used by new reports and related workflows." });
+      return true;
     } catch (err) {
       toast({ variant: "destructive", title: "Failed to save", description: err.message });
+      return false;
     } finally {
       setSaving(false);
     }
@@ -107,10 +139,25 @@ export default function SettingsPage() {
       thresholds: { VV_MAINTENANCE: vvThreshold, INACTIVE_CAMERAS: topN },
       excludeRules: {
         INACTIVE_CAMERAS: rulesForm.inactive_exclude_regex.trim()
-          ? [{ field: "Device_Name", match: rulesForm.inactive_exclude_regex.trim() }]
+          ? [{ field: rulesForm.inactive_exclude_field, match: rulesForm.inactive_exclude_regex.trim() }]
           : [],
       },
+      customRules,
     }, "Business rules saved");
+  };
+
+  const addCustomRule = () => {
+    const source = ruleSources.find((item) => item.datasetId && item.columns?.length);
+    if (!source) return;
+    setCustomRules((current) => [...current, {
+      id: crypto.randomUUID(),
+      datasetId: source.datasetId,
+      sheetName: source.sheetName || null,
+      field: source.columns[0],
+      operator: "contains",
+      value: "",
+      enabled: true,
+    }]);
   };
 
   const handleSaveRegionOwners = () => saveSettings(
@@ -257,10 +304,10 @@ export default function SettingsPage() {
           )}
 
           {activeTab === "rules" && (
-            <div className="max-w-xl space-y-6">
+            <div className="max-w-5xl space-y-6">
               <div>
                 <h3 className="text-lg font-medium">Business Rules</h3>
-                <p className="text-sm text-muted-foreground">Saved rules are loaded from the server and apply to newly generated reports.</p>
+                <p className="text-sm text-muted-foreground">Configure report thresholds and dataset-scoped rules. Rules follow future uploads in the selected dataset and apply to matching worksheets and fields in generated reports.</p>
               </div>
               {settingsQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading saved rules…</p> : null}
               {settingsQuery.isError ? <p className="text-sm text-destructive">Could not load rules: {settingsQuery.error.message}</p> : null}
@@ -276,13 +323,112 @@ export default function SettingsPage() {
                   <p className="text-xs text-muted-foreground">Limit the report to this many highest-count sites.</p>
                 </div>
                 <div className="space-y-2 border-t border-border pt-4">
-                  <Label>Exclude device names matching</Label>
+                  <Label>Inactive Cameras: Exclude rows where</Label>
+                  <select value={rulesForm.inactive_exclude_field} onChange={(e) => setRulesForm({ ...rulesForm, inactive_exclude_field: e.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                    {!availableRuleColumns.includes(rulesForm.inactive_exclude_field) ? <option value={rulesForm.inactive_exclude_field}>{rulesForm.inactive_exclude_field} (saved field)</option> : null}
+                    {availableRuleColumns.map((column) => <option key={column} value={column}>{column}</option>)}
+                  </select>
                   <Input value={rulesForm.inactive_exclude_regex} onChange={(e) => setRulesForm({ ...rulesForm, inactive_exclude_regex: e.target.value })} placeholder="e.g. CCTV" />
-                  <p className="text-xs text-muted-foreground">This value is treated as a case-insensitive regular expression.</p>
+                  <p className="text-xs text-muted-foreground">Select a detected column; the value is treated as a case-insensitive regular expression.</p>
                 </div>
+              </div>
+              <div className="space-y-4 border-t border-border pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="font-medium">Dataset-scoped exclusions</h4>
+                    <p className="text-xs text-muted-foreground">Rules apply to current and future files in the dataset. A rule only evaluates rows that contain its selected field.</p>
+                  </div>
+                  <Button type="button" variant="outline" onClick={addCustomRule} disabled={businessRuleSourcesQuery.isLoading || !ruleSources.some((item) => item.datasetId && item.columns?.length)}>
+                    <Plus className="mr-2 h-4 w-4" /> Add rule
+                  </Button>
+                </div>
+                {businessRuleSourcesQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading available documents and columns…</p> : null}
+                {businessRuleSourcesQuery.isError ? <p className="text-sm text-destructive">Could not load available columns: {businessRuleSourcesQuery.error.message}</p> : null}
+                {!businessRuleSourcesQuery.isLoading && !businessRuleSourcesQuery.isError && !businessRuleSourcesQuery.data?.some((item) => item.columns?.length) ? (
+                  <p className="rounded-md border border-border p-3 text-sm text-muted-foreground">No processed documents with columns are available yet. Upload and process a document to configure column-based rules.</p>
+                ) : null}
+                {customRules.map((rule) => {
+                  const datasetId = getRuleDatasetId(rule);
+                  const sheets = getRuleSheets(datasetId);
+                  const columns = getRuleColumns(datasetId, rule.sheetName);
+                  const updateRule = (changes) => setCustomRules((current) => current.map((item) => {
+                    if (item.id !== rule.id) return item;
+                    const itemDatasetId = getRuleDatasetId(item);
+                    return {
+                      ...item,
+                      ...(itemDatasetId ? { datasetId: itemDatasetId, fileId: undefined } : {}),
+                      ...changes,
+                    };
+                  }));
+                  return (
+                    <div key={rule.id} className="grid gap-3 rounded-lg border border-border p-4 lg:grid-cols-[minmax(12rem,1.3fr)_minmax(10rem,1fr)_minmax(10rem,1fr)_minmax(9rem,1fr)_minmax(8rem,1fr)_auto] lg:items-end">
+                      <div className="space-y-2">
+                        <Label>Dataset</Label>
+                        <select value={datasetId} onChange={(event) => {
+                          const nextSources = ruleSources.filter((item) => item.datasetId === event.target.value);
+                          const nextSource = nextSources.find((item) => item.columns?.length);
+                          updateRule({ datasetId: event.target.value, sheetName: nextSource?.sheetName || null, field: nextSource?.columns?.[0] || "" });
+                        }} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                          {!ruleDatasets.some((item) => item.datasetId === datasetId) ? <option value={datasetId}>{datasetId ? "Unavailable dataset" : "Select dataset"}</option> : null}
+                          {ruleDatasets.map((item) => <option key={item.datasetId} value={item.datasetId}>{item.datasetName}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Worksheet</Label>
+                        <select value={rule.sheetName || ""} onChange={(event) => {
+                          const sheetName = event.target.value || null;
+                          const nextColumns = getRuleColumns(datasetId, sheetName);
+                          updateRule({ sheetName, field: nextColumns.includes(rule.field) ? rule.field : nextColumns[0] || "" });
+                        }} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                          <option value="">All sheets containing this field</option>
+                          {sheets.map((sheet) => <option key={sheet} value={sheet}>{sheet}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Column</Label>
+                        <select value={rule.field} onChange={(event) => updateRule({ field: event.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                          {!columns.includes(rule.field) && rule.field ? <option value={rule.field}>{rule.field} (saved field)</option> : null}
+                          {columns.map((column) => <option key={column} value={column}>{column}</option>)}
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Condition</Label>
+                        <select value={rule.operator} onChange={(event) => updateRule({ operator: event.target.value })} className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+                          <option value="contains">Contains</option>
+                          <option value="not_contains">Does not contain</option>
+                          <option value="equals">Equals</option>
+                          <option value="not_equals">Does not equal</option>
+                          <option value="greater_than">Greater than</option>
+                          <option value="less_than">Less than</option>
+                          <option value="is_empty">Is empty</option>
+                          <option value="is_not_empty">Is not empty</option>
+                        </select>
+                      </div>
+                      <div className="space-y-2">
+                        <Label>Value</Label>
+                        <Input value={rule.value} disabled={["is_empty", "is_not_empty"].includes(rule.operator)} onChange={(event) => updateRule({ value: event.target.value })} placeholder={["greater_than", "less_than"].includes(rule.operator) ? "Number" : "Match value"} />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={rule.enabled} onChange={(event) => updateRule({ enabled: event.target.checked })} /> Enabled</label>
+                        <Button type="button" variant="ghost" size="sm" onClick={() => setCustomRules((current) => current.filter((item) => item.id !== rule.id))}>Remove</Button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
               <Button onClick={handleSaveRules} disabled={saving || settingsQuery.isLoading}><Save className="mr-2 h-4 w-4" /> Save rules</Button>
             </div>
+          )}
+
+          {activeTab === "report-families" && (
+            <ReportFamiliesSettings
+              families={savedSettings?.reportFamilies || []}
+              ruleSources={ruleSources}
+              isLoading={settingsQuery.isLoading || businessRuleSourcesQuery.isLoading}
+              loadError={settingsQuery.error || businessRuleSourcesQuery.error}
+              saving={saving}
+              onSave={(reportFamilies) => saveSettings({ reportFamilies }, "Report families saved")}
+            />
           )}
 
           {activeTab === "sites" && (

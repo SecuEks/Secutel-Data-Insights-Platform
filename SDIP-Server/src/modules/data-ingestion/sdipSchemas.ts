@@ -1,5 +1,5 @@
 // SDIP canonical dataset schemas + column-mapping engine.
-// Pure server-side logic. No Base44 dependencies.
+// Pure server-side logic.
 
 export type SchemaField = {
   name: string

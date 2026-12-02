@@ -9,7 +9,7 @@ import {
   type InsertProcessedRecordInput,
 } from './data.repository.js'
 
-const DATE_HEADERS = [/time[\s_\-.]*created/i, /sensor[\s_\-.]*time/i, /^date$/i, /created[\s_\-.]*at/i, /^timestamp$/i, /^datetime$/i]
+const DATE_HEADERS = [/time[\s_\-.]*created/i, /sensor[\s_\-.]*(?:alarm[\s_\-.]*)?time/i, /time[\s_\-.]*opened/i, /^date$/i, /created[\s_\-.]*at/i, /^timestamp$/i, /^datetime$/i]
 const CATEGORY_HEADERS = [/error[\s_\-.]*type/i, /^category$/i, /^error$/i, /^type$/i, /^reason$/i, /row[\s_\-.]*labels/i, /^report$/i]
 const STATUS_HEADERS = [/^status$/i, /^state$/i]
 const OWNER_HEADERS = [/owner[\s_\-.]*name/i, /^owner$/i]
@@ -77,99 +77,76 @@ export async function ingestUploadedFile(params: {
   const { fileId, datasetId, filePath, originalFilename } = params
   const warnings: string[] = []
 
-  markDataFileProcessing(fileId)
+  await markDataFileProcessing(fileId)
 
   try {
     const profile = profileWorkbook(filePath, originalFilename)
     const extraction = extractWorkbook(filePath, profile)
 
     const sheetSummary = profile.sheets.map((s) => ({ name: s.name, sheetType: s.sheetType, rowCount: s.rowCount }))
-    
-    let dataSheets = extraction.dataSheets
-
-    // FORCE CONFIGURATION ERRORS TO USE "All Live Devices Summary"
-    if (datasetId === 'ds-configuration-errors') {
-      const allSheets = [
-        ...(extraction.dataSheets || []),
-        ...(extraction.summarySheets || []),
-        ...(extraction.pivotSheets || []),
-        ...(extraction.informationSheets || []),
-      ]
-      
-      const targetSheet = allSheets.find((s: any) => /all live devices summary/i.test(s.name))
-      
-      if (targetSheet) {
-        dataSheets = [targetSheet]
-        warnings.push(`Custom Rule: Using "${targetSheet.name}" for Configuration Errors.`)
-      }
-    }
+    const dataSheets = extraction.sheets.filter((sheet) =>
+      sheet.rows.length > 0 &&
+      sheet.columns.length > 0 &&
+      sheet.sheetType !== 'PIVOT' &&
+      sheet.sheetType !== 'INFORMATION' &&
+      sheet.sheetType !== 'EMPTY',
+    )
 
     if (dataSheets.length === 0) {
-      const fallbackSheets = extraction.summarySheets?.filter((s) => s.rowCount >= 5 && Array.isArray(s.columns) && s.columns.length > 0) || []
-      if (fallbackSheets.length > 0) {
-        dataSheets = fallbackSheets
-        warnings.push(`Fallback: Using "${fallbackSheets[0]?.name}".`)
-      }
-    }
-
-    if (dataSheets.length === 0) {
-      markDataFileFailed(fileId, 'No usable sheet found.')
+      await markDataFileFailed(fileId, 'No usable sheet found.')
       return { fileId, datasetId, sheets: sheetSummary, selectedSheet: null, rawRowCount: 0, processedRowCount: 0, warnings: ['No sheet had enough rows.'] }
     }
 
     const primary = dataSheets.reduce((best, current) => current.rowCount > best.rowCount ? current : best)
 
-    const headers = primary.columns
-    const dateHeader = findHeader(headers, DATE_HEADERS)
-    const categoryHeader = findHeader(headers, CATEGORY_HEADERS)
-    const statusHeader = findHeader(headers, STATUS_HEADERS)
-    const ownerHeader = findHeader(headers, OWNER_HEADERS)
-    const agentHeader = findHeader(headers, AGENT_HEADERS)
-    const teamHeader = findHeader(headers, TEAM_HEADERS)
-    const departmentHeader = findHeader(headers, DEPARTMENT_HEADERS)
-    const regionHeader = findHeader(headers, REGION_HEADERS)
-    const valueHeader = findHeader(headers, VALUE_HEADERS)
-    const quantityHeader = findHeader(headers, QUANTITY_HEADERS)
-
-    const unmatched: string[] = []
-    for (const [key, hit] of Object.entries({ date: dateHeader, category: categoryHeader, status: statusHeader, owner: ownerHeader, agent: agentHeader, team: teamHeader, department: departmentHeader, region: regionHeader, value: valueHeader, quantity: quantityHeader })) {
-      if (!hit) unmatched.push(key)
-    }
-    if (unmatched.length > 0) {
-      warnings.push(`Missing columns: ${unmatched.join(', ')}. Available: ${headers.join(', ')}`)
-    }
-
     const now = new Date().toISOString()
 
-    const records: InsertProcessedRecordInput[] = primary.rows.map((row, index) => ({
-      id: randomUUID(),
-      datasetId,
-      sourceFileId: fileId,
-      sourceRowNumber: index + 2,
-      recordDate: dateHeader ? toIsoDateOrNull(row[dateHeader]) : null,
-      agent: agentHeader ? toStringOrNull(row[agentHeader]) : null,
-      team: teamHeader ? toStringOrNull(row[teamHeader]) : null,
-      department: departmentHeader ? toStringOrNull(row[departmentHeader]) : null,
-      region: regionHeader ? toStringOrNull(row[regionHeader]) : null,
-      owner: ownerHeader ? toStringOrNull(row[ownerHeader]) : null,
-      status: statusHeader ? toStringOrNull(row[statusHeader]) : null,
-      category: categoryHeader ? toStringOrNull(row[categoryHeader]) : null,
-      value: valueHeader ? toNumberOrZero(row[valueHeader]) : 0,
-      quantity: quantityHeader ? toNumberOrZero(row[quantityHeader]) : 0,
-      rawData: JSON.stringify(row),
-      createdAt: now,
-    }))
+    const records: InsertProcessedRecordInput[] = dataSheets.flatMap((sheet) => {
+      const dateHeader = findHeader(sheet.columns, DATE_HEADERS)
+      const categoryHeader = findHeader(sheet.columns, CATEGORY_HEADERS)
+      const statusHeader = findHeader(sheet.columns, STATUS_HEADERS)
+      const ownerHeader = findHeader(sheet.columns, OWNER_HEADERS)
+      const agentHeader = findHeader(sheet.columns, AGENT_HEADERS)
+      const teamHeader = findHeader(sheet.columns, TEAM_HEADERS)
+      const departmentHeader = findHeader(sheet.columns, DEPARTMENT_HEADERS)
+      const regionHeader = findHeader(sheet.columns, REGION_HEADERS)
+      const valueHeader = findHeader(sheet.columns, VALUE_HEADERS)
+      const quantityHeader = findHeader(sheet.columns, QUANTITY_HEADERS)
 
-    const inserted = replaceProcessedRecords(fileId, records)
-    markDataFileProcessed(fileId, inserted, warnings)
+      return sheet.rows.map((row, index) => {
+        const sourceRowNumber = sheet.headerRowNumber + index + 1
+        return {
+          id: randomUUID(),
+          datasetId,
+          sourceFileId: fileId,
+          sourceRowNumber,
+          recordDate: dateHeader ? toIsoDateOrNull(row[dateHeader]) : null,
+          agent: agentHeader ? toStringOrNull(row[agentHeader]) : null,
+          team: teamHeader ? toStringOrNull(row[teamHeader]) : null,
+          department: departmentHeader ? toStringOrNull(row[departmentHeader]) : null,
+          region: regionHeader ? toStringOrNull(row[regionHeader]) : null,
+          owner: ownerHeader ? toStringOrNull(row[ownerHeader]) : null,
+          status: statusHeader ? toStringOrNull(row[statusHeader]) : null,
+          category: categoryHeader ? toStringOrNull(row[categoryHeader]) : null,
+          value: valueHeader ? toNumberOrZero(row[valueHeader]) : 0,
+          quantity: quantityHeader ? toNumberOrZero(row[quantityHeader]) : 0,
+          rawData: JSON.stringify({ ...row, sourceSheet: sheet.name, sourceRowNumber }),
+          createdAt: now,
+        }
+      })
+    })
+
+    const inserted = await replaceProcessedRecords(fileId, records)
+    await markDataFileProcessed(fileId, inserted, warnings)
 
     return {
       fileId, datasetId, sheets: sheetSummary, selectedSheet: primary.name,
-      rawRowCount: primary.rowCount, processedRowCount: inserted, warnings,
+      rawRowCount: dataSheets.reduce((total, sheet) => total + sheet.rowCount, 0),
+      processedRowCount: inserted, warnings,
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Ingest failed'
-    markDataFileFailed(fileId, message)
+    await markDataFileFailed(fileId, message)
     throw error
   }
 }
