@@ -48,6 +48,7 @@ export interface ReportTrendSeries {
   reportType: string
   title: string
   measure: string
+  warnings?: string[]
   points: ReportTrendPoint[]
   latestValue: number | null
   latestPeriod: string | null

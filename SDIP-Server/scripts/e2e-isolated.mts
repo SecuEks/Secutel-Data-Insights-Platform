@@ -37,6 +37,7 @@ let frontendStartedBySuite = false
 let testDatabaseName: string | undefined
 let testDatabaseCreated = false
 const uploadedPaths = new Set<string>()
+const uploadedFileIds = new Set<string>()
 let uploadedFileId: string | undefined
 let uploadedDatasetId: string | undefined
 let uploadedDatasetName: string | undefined
@@ -367,6 +368,7 @@ async function runApiChecks(seedPassword: string): Promise<void> {
   const dataset = await api('Create dataset', 'POST', '/api/datasets', 201, {
     name: uploadedDatasetName,
     description: 'Created only in the isolated E2E database',
+    expectedColumns: ['Region', 'Amount', 'Status'],
   })
   await api('List datasets', 'GET', '/api/datasets', 200)
 
@@ -374,6 +376,12 @@ async function runApiChecks(seedPassword: string): Promise<void> {
   uploadedDatasetId = datasetId
   let fileId: string | undefined
   if (datasetId) {
+    const plannedSources = await api('Read configured columns before upload', 'GET', '/api/settings/business-rule-sources', 200)
+    check('Expected columns are available for pre-upload rules', plannedSources.body?.data?.some((source: JsonObject) =>
+      source.datasetId === datasetId &&
+      ['Region', 'Amount', 'Status'].every((column) => source.columns?.includes(column)),
+    ))
+
     const filename = `e2e-family-${Date.now()}.csv`
     const form = new FormData()
     form.append('dataset_id', datasetId)
@@ -387,11 +395,29 @@ async function runApiChecks(seedPassword: string): Promise<void> {
     const upload = await api('Upload and process CSV', 'POST', '/api/data/upload', 201, form)
     fileId = upload.body?.data?.id
     uploadedFileId = fileId
+    if (fileId) uploadedFileIds.add(fileId)
     if (typeof upload.body?.storage?.path === 'string') {
       uploadedPaths.add(upload.body.storage.path)
     }
     await api('List uploaded files', 'GET', '/api/data/files', 200)
     await api('Filter files by dataset', 'GET', `/api/data/files?datasetId=${datasetId}`, 200)
+
+    const mismatchDataset = await api('Create dataset with required upload headers', 'POST', '/api/datasets', 201, {
+      name: `E2E Header Validation ${Date.now()}`,
+      expectedColumns: ['RequiredColumn'],
+    })
+    const mismatchForm = new FormData()
+    mismatchForm.append('dataset_id', mismatchDataset.body?.data?.id)
+    mismatchForm.append('file', new Blob(['WrongColumn\nvalue\n'], { type: 'text/csv' }), 'e2e-missing-column.csv')
+    const mismatchUpload = await api('Reject upload missing configured columns', 'POST', '/api/data/upload', 201, mismatchForm)
+    const mismatchFileId = mismatchUpload.body?.data?.id
+    if (mismatchFileId) uploadedFileIds.add(mismatchFileId)
+    if (typeof mismatchUpload.body?.storage?.path === 'string') uploadedPaths.add(mismatchUpload.body.storage.path)
+    check(
+      'Upload with missing configured columns is marked failed',
+      mismatchUpload.body?.data?.status === 'FAILED' &&
+        mismatchUpload.body?.ingest?.warnings?.some((warning: string) => warning.includes('RequiredColumn')),
+    )
 
     const analysisForm = new FormData()
     analysisForm.append(
@@ -461,7 +487,39 @@ async function runApiChecks(seedPassword: string): Promise<void> {
       thresholds: { VV_MAINTENANCE: 5 },
     })
 
-    await api('Dashboard aggregates', 'POST', '/api/dashboard', 200, {})
+    const invalidSumFamily = {
+      ...family,
+      id: 'CUSTOM_E2E_INVALID_SUM',
+      name: 'E2E Invalid SUM Family',
+      measure: 'Status',
+    }
+    const saveInvalidSumFamily = await api(
+      'Save family with non-numeric SUM measure',
+      'POST',
+      '/api/settings/rules',
+      200,
+      { reportFamilies: [family, invalidSumFamily] },
+    )
+    check('Invalid SUM family configuration is stored for dashboard regression coverage', saveInvalidSumFamily.status === 200)
+
+    const dashboard = await api('Dashboard aggregates', 'POST', '/api/dashboard', 200, {})
+    const invalidSumTrend = dashboard.body?.data?.reportTrends?.find(
+      (series: JsonObject) => series.reportType === invalidSumFamily.id,
+    )
+    const validFamilyTrend = dashboard.body?.data?.reportTrends?.find(
+      (series: JsonObject) => series.reportType === family.id,
+    )
+    check(
+      'Dashboard isolates invalid report trends and returns a warning',
+      dashboard.status === 200 &&
+        invalidSumTrend?.warnings?.some((warning: string) => warning.includes('cannot sum non-numeric values in "Status"')),
+    )
+    check(
+      'Dashboard still calculates valid report-family trends',
+      dashboard.status === 200 &&
+        validFamilyTrend &&
+        !validFamilyTrend.warnings?.length,
+    )
     await api('Dashboard filters', 'POST', '/api/dashboard', 200, { datasetIds: [datasetId] })
     await api('Inactive priority sites', 'GET', '/api/dashboard/inactive-priority-sites', 200)
 
@@ -612,6 +670,157 @@ async function runBrowserChecks(seedPassword: string): Promise<void> {
     await page.locator('button[type="submit"]').click()
     await page.getByText('Operational Dashboard').waitFor({ timeout: 20000 })
     check('UI login reaches the dashboard', true)
+    check(
+      'Data Sources tab is removed from navigation',
+      await page.getByRole('link', { name: 'Data Sources', exact: true }).count() === 0,
+    )
+
+    const preconfiguredDatasetName = `E2E Pre-upload Dataset ${Date.now()}`
+    await page.goto(`${FRONTEND_URL}/settings`, { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: /Datasets/ }).click()
+    await page.getByLabel('Dataset name').fill(preconfiguredDatasetName)
+    await page.getByLabel('Description').fill('Configured before the first upload')
+    await page.getByLabel('Expected column names').fill('Region\nAmount\nStatus')
+    const createDatasetButton = page.getByRole('button', { name: 'Create dataset', exact: true })
+    check('Settings dataset form accepts name and columns', await page.getByLabel('Dataset name').inputValue() === preconfiguredDatasetName &&
+      await page.getByLabel('Expected column names').inputValue() === 'Region\nAmount\nStatus')
+    check('Create dataset button is enabled after required fields are filled', await createDatasetButton.isEnabled())
+    const [createDatasetResponse] = await Promise.all([
+      page.waitForResponse(
+        (response) => response.url().includes('/api/datasets') && response.request().method() === 'POST',
+        { timeout: 10000 },
+      ),
+      createDatasetButton.click(),
+    ])
+    const createdDataset = await createDatasetResponse.json()
+    const preconfiguredDatasetId = createdDataset?.data?.id
+    check('Settings creates a dataset with expected columns before upload', createDatasetResponse.status() === 201 && Boolean(preconfiguredDatasetId))
+    await page.getByText(preconfiguredDatasetName, { exact: true }).waitFor({ timeout: 10000 })
+
+    await page.getByRole('button', { name: /Business Rules/ }).click()
+    await page.getByRole('button', { name: 'Add rule' }).click()
+    if (preconfiguredDatasetId) {
+      await page.locator('select').nth(1).selectOption(preconfiguredDatasetId)
+      await page.locator('input[placeholder="Match value"]').fill('Discarded')
+      const businessRulesResponsePromise = page.waitForResponse((response) =>
+        response.url().includes('/api/settings/rules') && response.request().method() === 'POST',
+      )
+      await page.getByRole('button', { name: 'Save rules' }).click()
+      const businessRulesResponse = await businessRulesResponsePromise
+      const preUploadSettings = await api('Read pre-upload business rules', 'GET', '/api/settings', 200)
+      check(
+        'Dataset-scoped business rule saves before upload',
+        businessRulesResponse.status() === 200 &&
+          preUploadSettings.body?.data?.customRules?.some((rule: JsonObject) =>
+            rule.datasetId === preconfiguredDatasetId && rule.value === 'Discarded',
+          ),
+      )
+    }
+
+    const preconfiguredFamilyName = 'E2E Pre-upload Family'
+    await page.getByRole('button', { name: /Report Families/ }).click()
+    await page.getByRole('button', { name: 'Add report family' }).click()
+    await page.getByLabel('Report family name').fill(preconfiguredFamilyName)
+    await page.getByLabel('Source dataset').fill(preconfiguredDatasetName)
+    await page.getByLabel('Worksheet').fill('Planned Worksheet')
+    check('Worksheet accepts typed input before upload', await page.getByLabel('Worksheet').inputValue() === 'Planned Worksheet')
+    await page.getByLabel('Worksheet').fill('')
+    await page.getByLabel('Group rows by').fill('Region')
+    const preconfiguredFamilyResponsePromise = page.waitForResponse((response) =>
+      response.url().includes('/api/settings/rules') && response.request().method() === 'POST',
+    )
+    await page.getByRole('button', { name: 'Save report family' }).click()
+    const preconfiguredFamilyResponse = await preconfiguredFamilyResponsePromise
+    const preuploadSettings = await api('Read pre-upload report family', 'GET', '/api/settings', 200)
+    const preconfiguredFamily = preuploadSettings.body?.data?.reportFamilies?.find(
+      (family: JsonObject) => family.name === preconfiguredFamilyName,
+    )
+    check(
+      'Report family saves against configured columns before upload',
+      preconfiguredFamilyResponse.status() === 200 &&
+        preconfiguredFamily?.datasetId === preconfiguredDatasetId &&
+        preconfiguredFamily?.groupBy === 'Region',
+    )
+
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await page.getByRole('button', { name: 'Add report family' }).click()
+    const autoCreatedFamilyName = 'E2E Auto-created Dataset Family'
+    const autoCreatedDatasetName = `E2E Auto-created Dataset ${Date.now()}`
+    await page.getByLabel('Report family name').fill(autoCreatedFamilyName)
+    await page.getByLabel('Source dataset').fill(autoCreatedDatasetName)
+    await page.getByLabel('Worksheet').fill('Activity')
+    await page.getByLabel('Group rows by').fill('Region')
+    const autoDatasetResponsePromise = page.waitForResponse((response) =>
+      response.url().includes('/api/datasets') && response.request().method() === 'POST',
+    )
+    const autoFamilyResponsePromise = page.waitForResponse((response) =>
+      response.url().includes('/api/settings/rules') && response.request().method() === 'POST',
+    )
+    await page.getByRole('button', { name: 'Save report family' }).click()
+    const [autoDatasetResponse, autoFamilyResponse] = await Promise.all([
+      autoDatasetResponsePromise,
+      autoFamilyResponsePromise,
+    ])
+    const autoDataset = await autoDatasetResponse.json()
+    const autoSettings = await api('Read directly configured family', 'GET', '/api/settings', 200)
+    const autoFamily = autoSettings.body?.data?.reportFamilies?.find(
+      (family: JsonObject) => family.name === autoCreatedFamilyName,
+    )
+    check(
+      'Typed report family creates its new dataset on save',
+      autoDatasetResponse.status() === 201 &&
+        autoFamilyResponse.status() === 200 &&
+        autoDataset?.data?.name === autoCreatedDatasetName &&
+        autoDataset?.data?.expectedColumns?.includes('Region') &&
+        autoFamily?.datasetId === autoDataset?.data?.id &&
+        autoFamily?.sheetName === 'Activity',
+    )
+
+    if (preconfiguredDatasetId) {
+      await page.goto(`${FRONTEND_URL}/upload`, { waitUntil: 'domcontentloaded' })
+      await page.locator('select').first().selectOption(preconfiguredDatasetId)
+      await page.locator('input[type="file"]').setInputFiles({
+        name: 'e2e-preconfigured.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from('Region,Amount,Status\nNorth,10,Active\nSouth,20,Active\n'),
+      })
+      const preconfiguredUploadResponsePromise = page.waitForResponse((response) =>
+        response.url().includes('/api/data/upload') && response.request().method() === 'POST',
+      )
+      await page.getByRole('button', { name: 'Upload', exact: true }).click()
+      const preconfiguredUploadResponse = await preconfiguredUploadResponsePromise
+      const preconfiguredUpload = await preconfiguredUploadResponse.json()
+      const preconfiguredFileId = preconfiguredUpload?.data?.id
+      if (preconfiguredFileId) uploadedFileIds.add(preconfiguredFileId)
+      if (typeof preconfiguredUpload?.storage?.path === 'string') uploadedPaths.add(preconfiguredUpload.storage.path)
+      check(
+        'Configured dataset accepts a matching upload',
+        preconfiguredUploadResponse.status() === 201 &&
+          preconfiguredUpload?.data?.status === 'PROCESSED' &&
+          preconfiguredUpload?.ingest?.processedRowCount === 2,
+      )
+      await page.getByText('Upload successful', { exact: true }).waitFor({ timeout: 10000 })
+
+      const preconfiguredOptions = await api('Read report options after pre-upload setup', 'GET', `/api/reports/options?datasetId=${preconfiguredDatasetId}`, 200)
+      check(
+        'Pre-upload report family is available after its dataset is uploaded',
+        preconfiguredOptions.body?.data?.reportTypes?.some((family: JsonObject) => family.id === preconfiguredFamily?.id),
+      )
+      if (preconfiguredFamily?.id && preconfiguredFileId) {
+        await api('Preview report from pre-upload configuration', 'POST', '/api/reports/generate', 200, {
+          title: 'E2E Pre-upload Configuration',
+          report_type: preconfiguredFamily.id,
+          dataset_id: preconfiguredDatasetId,
+          file_id: preconfiguredFileId,
+          cleaning_mode: 'RAW',
+          preview_only: true,
+        })
+      } else {
+        check('Pre-upload report and file IDs are present for preview', false)
+      }
+    } else {
+      check('Configured dataset ID is available for upload', false)
+    }
 
     await page.goto(`${FRONTEND_URL}/settings`, { waitUntil: 'domcontentloaded' })
     await page.getByRole('button', { name: /Report Families/ }).click()
@@ -619,30 +828,24 @@ async function runBrowserChecks(seedPassword: string): Promise<void> {
     check('Settings displays the configured report family', true)
 
     if (!uploadedDatasetName) throw new Error('The isolated browser test requires an uploaded dataset.')
-    await page.getByRole('button', { name: 'Add report family' }).click()
     const familyNameInput = page.getByLabel('Report family name')
+    check('Report family editor is closed until Add is clicked', await familyNameInput.count() === 0)
+    await page.getByRole('button', { name: 'Add report family' }).click()
+    await familyNameInput.waitFor({ state: 'visible' })
+    check('Add report family opens the editor', await familyNameInput.isVisible())
     await familyNameInput.fill(UI_FAMILY_NAME)
     check('Settings report family name accepts typed input', await familyNameInput.inputValue() === UI_FAMILY_NAME)
 
-    const datasetSelect = page.getByRole('combobox', { name: 'Source dataset' })
-    await datasetSelect.click()
-    await page.getByRole('option', { name: uploadedDatasetName, exact: true }).click()
-
-    const groupBySelect = page.getByRole('combobox', { name: 'Group rows by' })
-    await groupBySelect.click()
-    await page.getByRole('option', { name: 'Region', exact: true }).click()
+    await page.getByLabel('Source dataset').fill(uploadedDatasetName)
+    await page.getByLabel('Group rows by').fill('Region')
 
     const calculationSelect = page.getByRole('combobox', { name: 'Calculation' })
     await calculationSelect.click()
     await page.getByRole('option', { name: 'Sum a numeric column', exact: true }).click()
-    const measureSelect = page.getByRole('combobox', { name: 'Numeric column to sum' })
-    await measureSelect.click()
-    await page.getByRole('option', { name: 'Amount', exact: true }).click()
+    await page.getByLabel('Numeric column to sum').fill('Amount')
 
     await page.getByRole('button', { name: 'Add rule' }).click()
-    const ruleColumnSelect = page.getByRole('combobox', { name: 'Column', exact: true })
-    await ruleColumnSelect.click()
-    await page.getByRole('option', { name: 'Status', exact: true }).click()
+    await page.getByLabel('Column', { exact: true }).fill('Status')
     const conditionSelect = page.getByRole('combobox', { name: 'Condition' })
     await conditionSelect.click()
     await page.getByRole('option', { name: 'Equals', exact: true }).click()
@@ -758,8 +961,8 @@ async function main(): Promise<void> {
     const proxyHealth = await fetch(`${FRONTEND_URL}/api/health`)
     check('Frontend proxy reaches isolated backend', proxyHealth.status === 200)
     await runBrowserChecks(seedPassword)
-    if (uploadedFileId) {
-      await api('Delete uploaded file', 'DELETE', `/api/data/files/${uploadedFileId}`, 204)
+    for (const fileId of uploadedFileIds) {
+      await api('Delete uploaded file', 'DELETE', `/api/data/files/${fileId}`, 204)
     }
   } finally {
     if (app) {

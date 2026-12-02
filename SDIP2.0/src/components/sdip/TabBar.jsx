@@ -4,7 +4,6 @@ import {
   LayoutDashboard,
   Upload,
   Database,
-  Plug,
   BarChart3,
   FileText,
   Users,
@@ -52,12 +51,6 @@ const TABS = [
     to: "/upload",
     icon: Upload,
     perm: PERMISSIONS.UPLOAD_DATA,
-  },
-  {
-    label: "Data Sources",
-    to: "/data-sources",
-    icon: Plug,
-    perm: PERMISSIONS.MANAGE_SETTINGS,
   },
   {
     label: "Users",

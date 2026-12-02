@@ -394,6 +394,7 @@ import PageHeader from "@/components/sdip/PageHeader";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/components/ui/use-toast";
 import { apiRequest } from "@/api/apiClient";
+import { Link } from "react-router-dom";
 
 function formatNumber(n) {
   if (n === null || n === undefined) return "—";
@@ -506,6 +507,13 @@ export default function UploadData() {
               <option key={d.id} value={d.id}>{d.name || d.id}</option>
             ))}
           </select>
+          {datasets.length === 0 ? (
+            <p role="status" className="mt-2 text-sm text-muted-foreground">
+              No datasets are configured yet. Create a dataset and define its expected columns in{" "}
+              <Link to="/settings" className="font-medium text-primary underline underline-offset-2">Settings</Link>
+              {" "}before uploading.
+            </p>
+          ) : null}
         </div>
 
         {isConfigErrors ? (
@@ -553,6 +561,12 @@ export default function UploadData() {
             <div className="text-xs text-muted-foreground">Filename: <span className="font-medium text-foreground">{result.filename}</span></div>
             <div className="text-xs text-muted-foreground">Records: <span className="font-medium text-foreground">{formatNumber(result.record_count)}</span></div>
             <div className="text-xs text-muted-foreground mt-1">🔒 Visible only to you for 30 minutes</div>
+            {result.ingest?.warnings?.length ? (
+              <ul role="alert" className="mt-2 list-disc space-y-1 pl-5 text-xs text-destructive">
+                {result.ingest.warnings.map((warning, index) => <li key={`${index}-${warning}`}>{warning}</li>)}
+              </ul>
+            ) : null}
+            {result.error_message ? <p role="alert" className="mt-2 text-xs text-destructive">{result.error_message}</p> : null}
           </div>
         )}
       </div>

@@ -1,10 +1,17 @@
 import type { FastifyInstance } from 'fastify'
+import { z } from 'zod'
 
 import { authenticate } from '../../middleware/auth.js'
 import {
   addDataset,
   getDatasets,
 } from './dataset.service.js'
+
+const createDatasetSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  description: z.string().trim().max(1000).nullable().optional(),
+  expectedColumns: z.array(z.string().trim().min(1).max(120)).max(100).optional(),
+}).strict()
 
 export async function datasetRoutes(app: FastifyInstance) {
   app.get(
@@ -33,19 +40,17 @@ export async function datasetRoutes(app: FastifyInstance) {
         })
       }
 
-      const body =
-        request.body && typeof request.body === 'object'
-          ? request.body as {
-              name?: string
-              description?: string
-            }
-          : {}
+      const parsed = createDatasetSchema.safeParse(request.body)
+      if (!parsed.success) {
+        return reply.code(400).send({ error: 'Invalid dataset configuration', details: parsed.error.flatten() })
+      }
 
       try {
         const dataset = await addDataset(
-          body.name ?? '',
-          body.description ?? null,
+          parsed.data.name,
+          parsed.data.description ?? null,
           user.sub,
+          [...new Set(parsed.data.expectedColumns ?? [])],
         )
 
         return reply.code(201).send({

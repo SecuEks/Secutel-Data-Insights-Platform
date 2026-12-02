@@ -4,6 +4,7 @@ import { Plus, Save } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { createUuidV4 } from "@/lib/uuid";
 import {
   Select,
   SelectContent,
@@ -13,7 +14,6 @@ import {
 } from "@/components/ui/select";
 
 const OUTPUTS = ["TABLE", "BAR", "COLUMN", "PIE"];
-const ALL_WORKSHEETS = "__sdip_all_worksheets__";
 const OPERATORS = [
   ["contains", "Contains"],
   ["not_contains", "Does not contain"],
@@ -30,6 +30,7 @@ function emptyFamily() {
     id: "",
     name: "",
     datasetId: "",
+    datasetName: "",
     sheetName: null,
     groupBy: "",
     aggregation: "COUNT",
@@ -42,7 +43,7 @@ function emptyFamily() {
 
 function familyId(name) {
   const slug = name.toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 30);
-  return `CUSTOM_${slug || "REPORT"}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  return `CUSTOM_${slug || "REPORT"}_${createUuidV4().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 }
 
 export default function ReportFamiliesSettings({
@@ -52,10 +53,13 @@ export default function ReportFamiliesSettings({
   loadError,
   saving,
   onSave,
+  onCreateDataset,
+  onConfigureDatasets,
 }) {
   const [familyList, setFamilyList] = useState(savedFamilies);
   const [draft, setDraft] = useState(emptyFamily);
   const [editingId, setEditingId] = useState("");
+  const [isFormOpen, setIsFormOpen] = useState(false);
 
   useEffect(() => {
     setFamilyList(savedFamilies);
@@ -85,6 +89,7 @@ export default function ReportFamiliesSettings({
       .flatMap((source) => source.columns || []),
   )].sort((a, b) => a.localeCompare(b)), [ruleSources, draft.datasetId, draft.sheetName]);
   const hasInvalidRule = draft.rules.some((rule) =>
+    !rule.field.trim() ||
     (!["is_empty", "is_not_empty"].includes(rule.operator) && !rule.value.trim()) ||
     (["greater_than", "less_than"].includes(rule.operator) && !Number.isFinite(Number(rule.value))),
   );
@@ -92,15 +97,25 @@ export default function ReportFamiliesSettings({
   const startNew = () => {
     setDraft(emptyFamily());
     setEditingId("");
+    setIsFormOpen(true);
   };
 
   const editFamily = (family) => {
+    const datasetName = datasets.find((dataset) => dataset.id === family.datasetId)?.name || family.datasetId;
     setDraft({
       ...family,
+      datasetName,
       rules: (family.rules || []).map((rule) => ({ ...rule })),
       visualisations: [...(family.visualisations || ["TABLE"])],
     });
     setEditingId(family.id);
+    setIsFormOpen(true);
+  };
+
+  const closeForm = () => {
+    setDraft(emptyFamily());
+    setEditingId("");
+    setIsFormOpen(false);
   };
 
   const updateDraft = (changes) => setDraft((current) => ({ ...current, ...changes }));
@@ -110,14 +125,31 @@ export default function ReportFamiliesSettings({
   });
 
   const handleSave = async () => {
-    if (!draft.name.trim() || !draft.datasetId || !draft.groupBy || !draft.visualisations.length) return;
+    if (!draft.name.trim() || !draft.datasetName.trim() || !draft.groupBy.trim() || !draft.visualisations.length) return;
     if (draft.aggregation === "SUM" && !draft.measure) return;
     if (hasInvalidRule) return;
 
+    let datasetId = draft.datasetId;
+    const expectedColumns = [...new Set([
+      draft.groupBy,
+      ...(draft.aggregation === "SUM" && draft.measure ? [draft.measure] : []),
+      ...draft.rules.map((rule) => rule.field),
+    ].map((column) => column.trim()).filter(Boolean))];
+    if (!datasetId) {
+      const dataset = await onCreateDataset({
+        name: draft.datasetName.trim(),
+        expectedColumns,
+      });
+      if (!dataset?.id) return;
+      datasetId = dataset.id;
+    }
+
     const id = editingId || familyId(draft.name);
+    const { datasetName, ...familyDraft } = draft;
     const family = {
-      ...draft,
+      ...familyDraft,
       id,
+      datasetId,
       name: draft.name.trim(),
       measure: draft.aggregation === "SUM" ? draft.measure : null,
       rules: draft.rules.map((rule) => ({
@@ -131,7 +163,7 @@ export default function ReportFamiliesSettings({
     if (await onSave(nextFamilies)) {
       setFamilyList(nextFamilies);
       setEditingId(id);
-      setDraft(family);
+      setDraft({ ...family, datasetName: datasetName.trim() });
     }
   };
 
@@ -150,7 +182,7 @@ export default function ReportFamiliesSettings({
       <div>
         <h3 className="text-lg font-medium">Report Families</h3>
         <p className="mt-1 text-sm text-muted-foreground">
-          Name a reusable report type, choose its uploaded data columns, define row rules, and select how results appear. Active families are available in Report Builder and use the standard PDF, Excel, and CSV exports.
+        Define a report family before uploading data. Type the dataset, worksheet, and column names; a new dataset is created when you save if the dataset name is not already configured.
         </p>
       </div>
 
@@ -160,9 +192,11 @@ export default function ReportFamiliesSettings({
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h4 className="font-medium">Configured families</h4>
-          <Button type="button" variant="outline" onClick={startNew} disabled={isLoading || saving}>
-            <Plus className="mr-2 h-4 w-4" /> Add report family
-          </Button>
+          {!isFormOpen ? (
+            <Button type="button" variant="outline" onClick={startNew} disabled={isLoading || saving}>
+              <Plus className="mr-2 h-4 w-4" /> Add report family
+            </Button>
+          ) : null}
         </div>
         {familyList.length === 0 ? (
           <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
@@ -188,13 +222,24 @@ export default function ReportFamiliesSettings({
         )}
       </div>
 
-      <div className="space-y-5 rounded-lg border border-border p-4">
+      {!isLoading && !loadError && datasets.length === 0 ? (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/30 p-4">
+          <p className="text-sm text-muted-foreground">
+            You can type a new dataset and its report columns in the form below; saving creates the dataset. Or configure datasets first in Settings &gt; Datasets.
+          </p>
+          <Button type="button" variant="outline" onClick={onConfigureDatasets}>
+            Configure datasets
+          </Button>
+        </div>
+      ) : null}
+
+      {isFormOpen ? <div className="space-y-5 rounded-lg border border-border p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h4 className="font-medium">{editingId ? "Edit report family" : "New report family"}</h4>
             <p className="mt-1 text-xs text-muted-foreground">Family names and rules are saved on the server and shared by report generation, preview, history, and export.</p>
           </div>
-          {editingId ? <Button type="button" size="sm" variant="ghost" onClick={startNew}>New family</Button> : null}
+          <Button type="button" size="sm" variant="ghost" onClick={closeForm}>Cancel</Button>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2">
@@ -205,73 +250,50 @@ export default function ReportFamiliesSettings({
           </div>
           <div className="space-y-2">
             <Label htmlFor="report-family-dataset">Source dataset</Label>
-            <Select
-              value={draft.datasetId}
-              onValueChange={(datasetId) => {
-                const source = ruleSources.find((item) => item.datasetId === datasetId && item.columns?.length);
+            <Input
+              id="report-family-dataset"
+              list="report-family-datasets"
+              value={draft.datasetName}
+              onChange={(event) => {
+                const datasetName = event.target.value;
+                const match = datasets.find((dataset) => dataset.name.toLowerCase() === datasetName.trim().toLowerCase());
                 updateDraft({
-                  datasetId,
-                  sheetName: source?.sheetName || null,
-                  groupBy: source?.columns?.[0] || "",
-                  measure: source?.columns?.[0] || null,
-                  rules: [],
+                  datasetName,
+                  datasetId: match?.id || "",
                 });
               }}
-              disabled={isLoading || datasets.length === 0}
-            >
-              <SelectTrigger id="report-family-dataset">
-                <SelectValue placeholder="Select a processed dataset" />
-              </SelectTrigger>
-              <SelectContent>
-                {datasets.map((dataset) => (
-                  <SelectItem key={dataset.id} value={dataset.id}>{dataset.name}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            {!isLoading && !loadError && datasets.length === 0 ? (
-              <p role="status" className="text-xs text-muted-foreground">
-                Upload and process a data file with column headers to configure report rules.
-              </p>
-            ) : null}
+              placeholder="Type a dataset name"
+              maxLength={120}
+              disabled={isLoading}
+            />
+            <datalist id="report-family-datasets">
+              {datasets.map((dataset) => <option key={dataset.id} value={dataset.name} />)}
+            </datalist>
           </div>
           <div className="space-y-2">
             <Label htmlFor="report-family-worksheet">Worksheet</Label>
-            <Select
-              value={draft.sheetName || ALL_WORKSHEETS}
-              onValueChange={(value) => {
-                const sheetName = value === ALL_WORKSHEETS ? null : value;
-                const nextColumns = [...new Set(ruleSources
-                  .filter((source) => source.datasetId === draft.datasetId && (!sheetName || source.sheetName === sheetName))
-                  .flatMap((source) => source.columns || []))].sort();
-                updateDraft({
-                  sheetName,
-                  groupBy: nextColumns.includes(draft.groupBy) ? draft.groupBy : nextColumns[0] || "",
-                  measure: nextColumns.includes(draft.measure) ? draft.measure : nextColumns[0] || null,
-                  rules: [],
-                });
-              }}
-              disabled={!draft.datasetId}
-            >
-              <SelectTrigger id="report-family-worksheet">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_WORKSHEETS}>All worksheets</SelectItem>
-                {sheets.map((sheet) => <SelectItem key={sheet} value={sheet}>{sheet}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <Input
+              id="report-family-worksheet"
+              list="report-family-worksheets"
+              value={draft.sheetName || ""}
+              onChange={(event) => updateDraft({ sheetName: event.target.value || null })}
+              placeholder="Optional; blank uses all worksheets"
+              maxLength={180}
+            />
+            <datalist id="report-family-worksheets">
+              {sheets.map((sheet) => <option key={sheet} value={sheet} />)}
+            </datalist>
           </div>
           <div className="space-y-2">
             <Label htmlFor="report-family-group-by">Group rows by</Label>
-            <Select value={draft.groupBy} onValueChange={(groupBy) => updateDraft({ groupBy })} disabled={!columns.length}>
-              <SelectTrigger id="report-family-group-by">
-                <SelectValue placeholder="Select a column" />
-              </SelectTrigger>
-              <SelectContent>
-                {!columns.includes(draft.groupBy) && draft.groupBy ? <SelectItem value={draft.groupBy}>{draft.groupBy} (saved column)</SelectItem> : null}
-                {columns.map((column) => <SelectItem key={column} value={column}>{column}</SelectItem>)}
-              </SelectContent>
-            </Select>
+            <Input
+              id="report-family-group-by"
+              list="report-family-columns"
+              value={draft.groupBy}
+              onChange={(event) => updateDraft({ groupBy: event.target.value })}
+              placeholder="Type a column name"
+              maxLength={120}
+            />
           </div>
           <div className="space-y-2">
             <Label htmlFor="report-family-calculation">Calculation</Label>
@@ -288,15 +310,14 @@ export default function ReportFamiliesSettings({
           {draft.aggregation === "SUM" ? (
             <div className="space-y-2">
               <Label htmlFor="report-family-measure">Numeric column to sum</Label>
-              <Select value={draft.measure || ""} onValueChange={(measure) => updateDraft({ measure })} disabled={!columns.length}>
-                <SelectTrigger id="report-family-measure">
-                  <SelectValue placeholder="Select a column" />
-                </SelectTrigger>
-                <SelectContent>
-                  {!columns.includes(draft.measure) && draft.measure ? <SelectItem value={draft.measure}>{draft.measure} (saved column)</SelectItem> : null}
-                  {columns.map((column) => <SelectItem key={column} value={column}>{column}</SelectItem>)}
-                </SelectContent>
-              </Select>
+                <Input
+                  id="report-family-measure"
+                  list="report-family-columns"
+                  value={draft.measure || ""}
+                  onChange={(event) => updateDraft({ measure: event.target.value || null })}
+                  placeholder="Type a numeric column name"
+                  maxLength={120}
+                />
             </div>
           ) : null}
         </div>
@@ -314,7 +335,7 @@ export default function ReportFamiliesSettings({
                 value: "",
                 action: "exclude",
               }],
-            })} disabled={!columns.length}>
+            })} disabled={!draft.datasetName.trim()}>
               <Plus className="mr-2 h-4 w-4" /> Add rule
             </Button>
           </div>
@@ -322,15 +343,14 @@ export default function ReportFamiliesSettings({
             <div key={`${index}-${rule.field}`} className="grid gap-3 rounded-md border border-border p-3 sm:grid-cols-2 lg:grid-cols-[1.2fr_1fr_1fr_1fr_auto] lg:items-end">
               <div className="space-y-2">
               <Label htmlFor={`report-family-rule-column-${index}`}>Column</Label>
-              <Select value={rule.field} onValueChange={(field) => updateRule(index, { field })}>
-                <SelectTrigger id={`report-family-rule-column-${index}`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {!columns.includes(rule.field) && rule.field ? <SelectItem value={rule.field}>{rule.field} (saved column)</SelectItem> : null}
-                  {columns.map((column) => <SelectItem key={column} value={column}>{column}</SelectItem>)}
-                </SelectContent>
-              </Select>
+              <Input
+                id={`report-family-rule-column-${index}`}
+                list="report-family-columns"
+                value={rule.field}
+                onChange={(event) => updateRule(index, { field: event.target.value })}
+                placeholder="Type a column name"
+                maxLength={120}
+              />
               </div>
               <div className="space-y-2">
               <Label htmlFor={`report-family-rule-operator-${index}`}>Condition</Label>
@@ -362,7 +382,10 @@ export default function ReportFamiliesSettings({
               <Button type="button" size="sm" variant="ghost" onClick={() => updateDraft({ rules: draft.rules.filter((_, ruleIndex) => ruleIndex !== index) })}>Remove</Button>
             </div>
           ))}
-          {hasInvalidRule ? <p role="alert" className="text-sm text-destructive">Complete each rule value; numeric comparisons require a valid number.</p> : null}
+          <datalist id="report-family-columns">
+            {columns.map((column) => <option key={column} value={column} />)}
+          </datalist>
+          {hasInvalidRule ? <p role="alert" className="text-sm text-destructive">Complete each rule column and value; numeric comparisons require a valid number.</p> : null}
         </div>
 
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-4">
@@ -383,12 +406,12 @@ export default function ReportFamiliesSettings({
         </div>
 
         <Button type="button" onClick={handleSave} disabled={
-          saving || isLoading || !draft.name.trim() || !draft.datasetId || !draft.groupBy ||
+          saving || isLoading || !draft.name.trim() || !draft.datasetName.trim() || !draft.groupBy.trim() ||
           !draft.visualisations.length || hasInvalidRule || (draft.aggregation === "SUM" && !draft.measure)
         }>
           <Save className="mr-2 h-4 w-4" /> {saving ? "Saving…" : "Save report family"}
         </Button>
-      </div>
+      </div> : null}
     </div>
   );
 }

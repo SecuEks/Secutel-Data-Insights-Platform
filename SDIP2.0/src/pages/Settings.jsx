@@ -9,14 +9,17 @@ import PageHeader from "@/components/sdip/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/use-toast";
 import { apiRequest } from "@/api/apiClient";
 import useTablePagination from "@/hooks/useTablePagination";
 import TablePagination from "@/components/ui/table-pagination";
 import ReportFamiliesSettings from "@/components/settings/ReportFamiliesSettings";
+import { createUuidV4 } from "@/lib/uuid";
 
 const TABS = [
   { id: "general", label: "General", icon: Settings, desc: "Platform configuration" },
+  { id: "datasets", label: "Datasets", icon: Database, desc: "Create datasets and define columns" },
   { id: "rules", label: "Business Rules", icon: Sliders, desc: "Report thresholds & exclusions" },
   { id: "report-families", label: "Report Families", icon: FilePlus2, desc: "Create configurable report types" },
   { id: "sites", label: "Site Regions", icon: MapPin, desc: "Upload site mappings" },
@@ -29,6 +32,8 @@ export default function SettingsPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState("general");
   const [saving, setSaving] = useState(false);
+  const [savingDataset, setSavingDataset] = useState(false);
+  const [datasetDraft, setDatasetDraft] = useState({ name: "", description: "", expectedColumns: "" });
   const [savingSite, setSavingSite] = useState("");
   const [siteSearch, setSiteSearch] = useState("");
   const [mappingEdits, setMappingEdits] = useState({});
@@ -49,6 +54,11 @@ export default function SettingsPage() {
       return { settings: response.data, updatedAt: response.updatedAt };
     },
   });
+  const datasetsQuery = useQuery({
+    queryKey: ["datasets"],
+    queryFn: () => apiRequest("/api/datasets"),
+    enabled: activeTab === "datasets",
+  });
   const sitesQuery = useQuery({
     queryKey: ["settings-site-mappings"],
     queryFn: () => apiRequest("/api/settings/site-mappings"),
@@ -67,6 +77,7 @@ export default function SettingsPage() {
 
   const savedSettings = settingsQuery.data?.settings;
   const sites = sitesQuery.data?.data || [];
+  const datasets = datasetsQuery.data?.data || [];
   const regions = sitesQuery.data?.regions || [];
   const ruleSources = businessRuleSourcesQuery.data || [];
   const ruleDatasets = [...new Map(
@@ -128,6 +139,51 @@ export default function SettingsPage() {
     }
   };
 
+  const createDataset = async ({ name, description = null, expectedColumns }) => {
+    setSavingDataset(true);
+    try {
+      const response = await apiRequest("/api/datasets", {
+        method: "POST",
+        body: JSON.stringify({
+          name: name.trim(),
+          description: description?.trim() || null,
+          expectedColumns,
+        }),
+      });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["datasets"] }),
+        queryClient.invalidateQueries({ queryKey: ["business-rule-sources"] }),
+      ]);
+      return response.data;
+    } catch (err) {
+      toast({ variant: "destructive", title: "Could not create dataset", description: err.message });
+      return null;
+    } finally {
+      setSavingDataset(false);
+    }
+  };
+
+  const handleCreateDataset = async () => {
+    const expectedColumns = [...new Set(datasetDraft.expectedColumns
+      .split(/[,\n]/)
+      .map((column) => column.trim())
+      .filter(Boolean))];
+    if (!datasetDraft.name.trim() || expectedColumns.length === 0) return;
+
+    const dataset = await createDataset({
+      name: datasetDraft.name,
+      description: datasetDraft.description,
+      expectedColumns,
+    });
+    if (dataset) {
+      setDatasetDraft({ name: "", description: "", expectedColumns: "" });
+      toast({
+        title: "Dataset configured",
+        description: "It is ready for report-family rules and file uploads.",
+      });
+    }
+  };
+
   const handleSaveRules = async () => {
     const vvThreshold = Number(rulesForm.vv_threshold);
     const topN = Number(rulesForm.inactive_top_n);
@@ -150,7 +206,7 @@ export default function SettingsPage() {
     const source = ruleSources.find((item) => item.datasetId && item.columns?.length);
     if (!source) return;
     setCustomRules((current) => [...current, {
-      id: crypto.randomUUID(),
+      id: createUuidV4(),
       datasetId: source.datasetId,
       sheetName: source.sheetName || null,
       field: source.columns[0],
@@ -225,7 +281,7 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-6">
-      <PageHeader title="Settings" description="Configure platform rules, security, and system health" />
+      <PageHeader title="Settings" description="Configure datasets, report rules, security, and system health" />
 
       <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
         {/* Sidebar */}
@@ -303,11 +359,91 @@ export default function SettingsPage() {
             </div>
           )}
 
+          {activeTab === "datasets" && (
+            <div className="max-w-4xl space-y-6">
+              <div>
+                <h3 className="text-lg font-medium">Datasets</h3>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Create datasets and define expected file columns before uploading. These columns are available immediately to Business Rules and Report Families.
+                </p>
+              </div>
+              {datasetsQuery.isError ? (
+                <p role="alert" className="text-sm text-destructive">Could not load datasets: {datasetsQuery.error.message}</p>
+              ) : null}
+              <div className="space-y-4 rounded-lg border border-border p-4">
+                <div className="space-y-2">
+                  <Label htmlFor="settings-dataset-name">Dataset name</Label>
+                  <Input
+                    id="settings-dataset-name"
+                    value={datasetDraft.name}
+                    onChange={(event) => setDatasetDraft({ ...datasetDraft, name: event.target.value })}
+                    placeholder="e.g. ATM Availability"
+                    maxLength={120}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="settings-dataset-description">Description</Label>
+                  <Input
+                    id="settings-dataset-description"
+                    value={datasetDraft.description}
+                    onChange={(event) => setDatasetDraft({ ...datasetDraft, description: event.target.value })}
+                    placeholder="Optional"
+                    maxLength={1000}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="settings-dataset-columns">Expected column names</Label>
+                  <Textarea
+                    id="settings-dataset-columns"
+                    value={datasetDraft.expectedColumns}
+                    onChange={(event) => setDatasetDraft({ ...datasetDraft, expectedColumns: event.target.value })}
+                    placeholder={"Region\nAmount\nStatus"}
+                    rows={5}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Enter headers exactly as they appear in the file, separated by commas or new lines. Uploads missing any configured column will be marked as failed.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  onClick={handleCreateDataset}
+                  disabled={savingDataset || !datasetDraft.name.trim() || !datasetDraft.expectedColumns.trim()}
+                >
+                  <Plus className="mr-2 h-4 w-4" />
+                  {savingDataset ? "Creating…" : "Create dataset"}
+                </Button>
+              </div>
+
+              <div className="space-y-3">
+                <h4 className="font-medium">Configured datasets</h4>
+                {datasetsQuery.isLoading ? (
+                  <p className="text-sm text-muted-foreground">Loading datasets…</p>
+                ) : datasets.length === 0 ? (
+                  <p className="rounded-lg border border-border p-4 text-sm text-muted-foreground">
+                    No datasets yet. Create one above to enable uploads and pre-upload report configuration.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border rounded-lg border border-border">
+                    {datasets.map((dataset) => (
+                      <div key={dataset.id} className="space-y-1 p-3">
+                        <div className="font-medium">{dataset.name}</div>
+                        {dataset.description ? <p className="text-xs text-muted-foreground">{dataset.description}</p> : null}
+                        <p className="text-xs text-muted-foreground">
+                          Expected columns: {(dataset.expectedColumns || []).join(", ") || "Not configured"}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           {activeTab === "rules" && (
             <div className="max-w-5xl space-y-6">
               <div>
                 <h3 className="text-lg font-medium">Business Rules</h3>
-                <p className="text-sm text-muted-foreground">Configure report thresholds and dataset-scoped rules. Rules follow future uploads in the selected dataset and apply to matching worksheets and fields in generated reports.</p>
+                <p className="text-sm text-muted-foreground">Configure report thresholds and dataset-scoped rules before or after uploads. Create a dataset with expected columns first; rules apply to matching fields in generated reports.</p>
               </div>
               {settingsQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading saved rules…</p> : null}
               {settingsQuery.isError ? <p className="text-sm text-destructive">Could not load rules: {settingsQuery.error.message}</p> : null}
@@ -345,7 +481,7 @@ export default function SettingsPage() {
                 {businessRuleSourcesQuery.isLoading ? <p className="text-sm text-muted-foreground">Loading available documents and columns…</p> : null}
                 {businessRuleSourcesQuery.isError ? <p className="text-sm text-destructive">Could not load available columns: {businessRuleSourcesQuery.error.message}</p> : null}
                 {!businessRuleSourcesQuery.isLoading && !businessRuleSourcesQuery.isError && !businessRuleSourcesQuery.data?.some((item) => item.columns?.length) ? (
-                  <p className="rounded-md border border-border p-3 text-sm text-muted-foreground">No processed documents with columns are available yet. Upload and process a document to configure column-based rules.</p>
+                  <p className="rounded-md border border-border p-3 text-sm text-muted-foreground">No configured columns are available yet. Create a dataset and enter its expected columns in Settings &gt; Datasets to configure rules before uploading.</p>
                 ) : null}
                 {customRules.map((rule) => {
                   const datasetId = getRuleDatasetId(rule);
@@ -426,8 +562,10 @@ export default function SettingsPage() {
               ruleSources={ruleSources}
               isLoading={settingsQuery.isLoading || businessRuleSourcesQuery.isLoading}
               loadError={settingsQuery.error || businessRuleSourcesQuery.error}
-              saving={saving}
+              saving={saving || savingDataset}
               onSave={(reportFamilies) => saveSettings({ reportFamilies }, "Report families saved")}
+              onCreateDataset={createDataset}
+              onConfigureDatasets={() => setActiveTab("datasets")}
             />
           )}
 

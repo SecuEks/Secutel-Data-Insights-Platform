@@ -1,5 +1,8 @@
 import { db } from '../../db/client.js'
-import { buildReport } from '../reports/report.service.js'
+import {
+  buildReport,
+  InvalidReportFamilyMeasureError,
+} from '../reports/report.service.js'
 import type { CleaningMode, ReportFilters } from '../reports/report.types.js'
 import { getAppSettings, type ReportFamily } from '../settings/settings.service.js'
 import type {
@@ -176,6 +179,7 @@ export async function getReportTrends(
 
   const candidates = new Map<string, Map<number, Map<string, StoredReport>>>()
   const latestBucketByReport = new Map<string, number>()
+  const warningsByReport = new Map<string, Set<string>>()
 
   for (const source of await loadReportSources(filters)) {
     const familySnapshot = source.report_family_config
@@ -232,18 +236,28 @@ export async function getReportTrends(
         const familySnapshot = report.report_family_config
           ? JSON.parse(report.report_family_config) as ReportFamily
           : undefined
-        const result = await buildReport(
-          type,
-          report.dataset_id,
-          report.file_id,
-          report.cleaning_mode ?? 'CLEAN',
-          applyDashboardRegions(parseStoredFilters(report.filters), filters.regions),
-          undefined,
-          undefined,
-          report.secondary_file_id ?? undefined,
-          familySnapshot,
-        )
-        const value = Number(result.analyses[0]?.total ?? 0)
+        let value: number
+        try {
+          const result = await buildReport(
+            type,
+            report.dataset_id,
+            report.file_id,
+            report.cleaning_mode ?? 'CLEAN',
+            applyDashboardRegions(parseStoredFilters(report.filters), filters.regions),
+            undefined,
+            undefined,
+            report.secondary_file_id ?? undefined,
+            familySnapshot,
+          )
+          value = Number(result.analyses[0]?.total ?? 0)
+        } catch (error) {
+          if (!(error instanceof InvalidReportFamilyMeasureError)) throw error
+          const warnings = warningsByReport.get(type) ?? new Set<string>()
+          warnings.add(error.message)
+          warningsByReport.set(type, warnings)
+          console.warn(`[dashboard] ${error.message}`)
+          continue
+        }
         const values = valuesByReport.get(type) ?? new Map()
         const datasetValues = values.get(index) ?? new Map()
         datasetValues.set(report.dataset_id, value)
@@ -256,11 +270,13 @@ export async function getReportTrends(
   return [...metadata.entries()].map(([type, { title, measure }]) => {
     const buckets = valuesByReport.get(type)
     const latestBucket = latestBucketByReport.get(type)
+    const warnings = [...(warningsByReport.get(type) ?? [])]
     if (!buckets || latestBucket === undefined) {
       return {
         reportType: type,
         title,
         measure,
+        ...(warnings.length > 0 ? { warnings } : {}),
         points: [],
         latestValue: null,
         latestPeriod: null,
@@ -296,6 +312,7 @@ export async function getReportTrends(
       reportType: type,
       title,
       measure,
+      ...(warnings.length > 0 ? { warnings } : {}),
       points,
       latestValue: latestPoint?.value ?? null,
       latestPeriod: latestPoint?.value === null ? null : latestPoint?.label ?? null,

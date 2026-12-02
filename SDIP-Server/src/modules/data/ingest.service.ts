@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { getDatasetById } from '../../db/repositories/dataset.repository.js'
 import { profileWorkbook } from '../data-ingestion/file-profiler.service.js'
 import { extractWorkbook } from '../data-ingestion/data-extractor.service.js'
 import {
@@ -95,6 +96,26 @@ export async function ingestUploadedFile(params: {
     if (dataSheets.length === 0) {
       await markDataFileFailed(fileId, 'No usable sheet found.')
       return { fileId, datasetId, sheets: sheetSummary, selectedSheet: null, rawRowCount: 0, processedRowCount: 0, warnings: ['No sheet had enough rows.'] }
+    }
+
+    const dataset = await getDatasetById(datasetId)
+    const expectedColumns = dataset?.expectedColumns ?? []
+    if (expectedColumns.length > 0) {
+      const actualColumns = new Set(dataSheets.flatMap((sheet) => sheet.columns))
+      const missingColumns = expectedColumns.filter((column) => !actualColumns.has(column))
+      if (missingColumns.length > 0) {
+        const message = `Uploaded file is missing configured column${missingColumns.length === 1 ? '' : 's'}: ${missingColumns.join(', ')}`
+        await markDataFileFailed(fileId, message)
+        return {
+          fileId,
+          datasetId,
+          sheets: sheetSummary,
+          selectedSheet: null,
+          rawRowCount: dataSheets.reduce((total, sheet) => total + sheet.rowCount, 0),
+          processedRowCount: 0,
+          warnings: [message],
+        }
+      }
     }
 
     const primary = dataSheets.reduce((best, current) => current.rowCount > best.rowCount ? current : best)

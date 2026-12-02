@@ -11,6 +11,7 @@ export function addDataset(
   name: string,
   description: string | null,
   createdBy: string,
+  expectedColumns: string[] = [],
 ) {
   const trimmedName = name.trim()
 
@@ -22,5 +23,6 @@ export function addDataset(
     name: trimmedName,
     description,
     createdBy,
+    expectedColumns,
   })
 }

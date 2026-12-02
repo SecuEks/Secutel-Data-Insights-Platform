@@ -49,6 +49,13 @@ function isBuiltInReportType(value: string): value is ReportType {
     value === 'CONFIGURATION_ERRORS'
 }
 
+export class InvalidReportFamilyMeasureError extends Error {
+  constructor(familyName: string, measureField: string) {
+    super(`Report family "${familyName}" cannot sum non-numeric values in "${measureField}"`)
+    this.name = 'InvalidReportFamilyMeasureError'
+  }
+}
+
 export async function buildReport(
   reportType: string,
   datasetId: string,
@@ -193,7 +200,7 @@ export async function buildReport(
         !Number.isFinite(Number(value))
     })
     if (hasInvalidMeasure) {
-      throw new Error(`Report family "${family.name}" cannot sum non-numeric values in "${measureField}"`)
+      throw new InvalidReportFamilyMeasureError(family.name, measureField)
     }
   }
 

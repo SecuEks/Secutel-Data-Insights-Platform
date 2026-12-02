@@ -151,7 +151,7 @@ export async function settingsRoutes(app: FastifyInstance) {
           return reply.code(400).send({ error: `Rule '${rule.id}' refers to an unavailable dataset` })
         }
         const sheetSources = rule.sheetName
-          ? scopedSources.filter((source) => source.sheetName === rule.sheetName)
+          ? scopedSources.filter((source) => source.sheetName === rule.sheetName || source.fileId === null)
           : scopedSources
         if (rule.sheetName && sheetSources.length === 0) {
           return reply.code(400).send({ error: `Rule '${rule.id}' refers to an unavailable worksheet` })
@@ -180,7 +180,7 @@ export async function settingsRoutes(app: FastifyInstance) {
 
         const familySources = sources.filter((source) =>
           source.datasetId === family.datasetId &&
-          (!family.sheetName || source.sheetName === family.sheetName),
+          (!family.sheetName || source.sheetName === family.sheetName || source.fileId === null),
         )
         if (familySources.length === 0) {
           return reply.code(400).send({ error: `Report family '${family.name}' refers to an unavailable dataset or worksheet` })

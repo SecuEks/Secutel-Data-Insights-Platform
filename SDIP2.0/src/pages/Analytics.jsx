@@ -51,6 +51,11 @@ function ReportPeriodChart({ series }) {
     <article className="rounded-xl border border-border bg-card p-5">
       <h3 className="text-sm font-semibold text-foreground">{series.title}</h3>
       <p className="mt-0.5 text-xs text-muted-foreground">{series.measure} per period</p>
+      {series.warnings?.map((warning) => (
+        <p key={warning} role="alert" className="mt-2 text-xs text-destructive">
+          Trend unavailable: {warning}
+        </p>
+      ))}
       {chartPoints.length > 0 ? (
         <ResponsiveContainer width="100%" height={220}>
           <LineChart data={chartPoints} margin={{ top: 12, right: 12, bottom: 4, left: -12 }}>

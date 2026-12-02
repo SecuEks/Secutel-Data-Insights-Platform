@@ -23,8 +23,8 @@ export type BusinessRule = {
 }
 
 export type BusinessRuleSource = {
-  fileId: string
-  filename: string
+  fileId: string | null
+  filename: string | null
   datasetId: string | null
   datasetName: string | null
   sheetName: string | null
@@ -159,7 +159,7 @@ export async function listBusinessRuleSources(): Promise<BusinessRuleSource[]> {
     raw_data: string | null
   }>
 
-  return rows.map((row) => {
+  const fileSources = rows.map((row) => {
     const data: unknown = row.raw_data ? JSON.parse(row.raw_data) : null
     const record = typeof data === 'object' && data !== null && !Array.isArray(data)
       ? data as Record<string, unknown>
@@ -177,6 +177,30 @@ export async function listBusinessRuleSources(): Promise<BusinessRuleSource[]> {
       ),
     }
   })
+
+  const configuredDatasets = await db.prepare(`
+    SELECT id, name, expected_columns
+    FROM datasets
+    WHERE status != 'DELETED'
+  `).all() as Array<{ id: string; name: string; expected_columns: string | null }>
+  const sourceDatasetIds = new Set(fileSources.map((source) => source.datasetId))
+  const plannedSources = configuredDatasets.flatMap((dataset) => {
+    if (sourceDatasetIds.has(dataset.id)) return []
+    const columns: unknown = JSON.parse(dataset.expected_columns || '[]')
+    if (!Array.isArray(columns) || !columns.every((column) => typeof column === 'string') || columns.length === 0) {
+      return []
+    }
+    return [{
+      fileId: null,
+      filename: null,
+      datasetId: dataset.id,
+      datasetName: dataset.name,
+      sheetName: null,
+      columns,
+    }]
+  })
+
+  return [...fileSources, ...plannedSources]
 }
 
 export async function updateAppSetting(key: keyof AppSettings, value: any) {

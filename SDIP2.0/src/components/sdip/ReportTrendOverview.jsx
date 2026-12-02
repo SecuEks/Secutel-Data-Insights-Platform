@@ -51,6 +51,11 @@ function TrendCard({ series, color }) {
           <span>{changeText}</span>
         </div>
       </div>
+      {series.warnings?.map((warning) => (
+        <p key={warning} role="alert" className="mb-3 text-xs text-destructive">
+          Trend unavailable: {warning}
+        </p>
+      ))}
       {series.points.length > 0 ? (
         <>
           <div className="mb-1 flex items-baseline gap-2">
