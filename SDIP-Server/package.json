@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "migrate:sqlite": "tsx scripts/migrate-sqlite-to-postgres.ts",
     "test:e2e:isolated": "tsx scripts/e2e-isolated.mts",
-    "test": "tsx --test src/modules/reports/business-rules.test.ts src/modules/reports/report-analysis.service.test.ts src/modules/data-ingestion/file-profiler.service.test.ts src/modules/data/retention.service.test.ts"
+    "test": "tsx --test src/db/seed.test.ts src/modules/reports/business-rules.test.ts src/modules/reports/report-analysis.service.test.ts src/modules/data-ingestion/file-profiler.service.test.ts src/modules/data/retention.service.test.ts"
   },
   "keywords": [
     "sdip",

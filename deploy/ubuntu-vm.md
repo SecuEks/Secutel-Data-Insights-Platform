@@ -44,7 +44,7 @@ sudo chown root:sdip /etc/sdip/sdip-server.env
 sudo chmod 0640 /etc/sdip/sdip-server.env
 ```
 
-`SEED_ADMIN_PASSWORD` is used only when startup finds no seeded administrator. Keep it private and change the initial password after the first login. Password authentication is active in production; there is no development-token bypass. Microsoft OIDC is optional and requires the `AZURE_*` variables, a registered callback at `/api/auth/oidc/callback`, and a matching `FRONTEND_URL`.
+On first production startup against an empty database, the application creates exactly one active SUPER_ADMIN account: `moses@secutel.co.za`. Its password is hashed from `SEED_ADMIN_PASSWORD`; the user must change it at first login, and name fields are left unset. No demo datasets, files, records, or other seed rows are created in production. Keep the initial password private in `/etc/sdip/sdip-server.env` and rotate it after first login. If any application table already contains data, production bootstrap skips this initial seed rather than adding demo content. Password authentication is active in production; there is no development-token bypass. Microsoft OIDC is optional and requires the `AZURE_*` variables, a registered callback at `/api/auth/oidc/callback`, and a matching `FRONTEND_URL`.
 
 ## 3. Build the applications
 
@@ -68,7 +68,7 @@ sudo rsync -a --delete --chown=root:root --chmod=D755,F644 /opt/sdip/SDIP2.0/dis
 
 The published frontend files are owned by root, with directories mode `0755` and files mode `0644`; Nginx serves only `/var/www/sdip`. The API source and data remain under `/opt/sdip`, which is not readable by Nginx. The frontend defaults to same-origin `/api` requests. Nginx below forwards those to the API, so no browser-facing API URL or frontend secret is baked into the production bundle. For a separate frontend/API origin, set `VITE_API_BASE_URL` before `npm run build` and configure `CORS_ORIGIN` to the exact frontend origin.
 
-For an empty database, server startup creates the schema and initial seeded administrator. If migrating an existing SQLite source instead, copy it to `SDIP-Server/data/sdip.sqlite` and run `npm run migrate:sqlite` before starting the service; the importer requires an empty local PostgreSQL database on port 5432 and does not delete or modify its SQLite source.
+For an empty database, server startup creates the schema and only the initial production administrator, `moses@secutel.co.za`; set `SEED_ADMIN_PASSWORD` securely before starting the service. Other application tables remain empty. Do not run the SQLite importer for this clean production deployment. If a separate existing-database migration is intentionally required, follow the importer procedure instead and verify the target data before starting the API.
 
 ## 4. Install and start the API service
 

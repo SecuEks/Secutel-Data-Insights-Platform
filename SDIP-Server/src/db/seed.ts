@@ -7,6 +7,28 @@ const SUPER_ADMIN_ID = 'sdip-local-super-admin'
 const DEMO_DATASET_ID = 'sdip-demo-dataset'
 const DEMO_FILE_ID = 'sdip-demo-file'
 const LEGACY_TEST_DATASET_ID = '5d2d2a48-76db-43e5-a413-e2368351aba5'
+const PRODUCTION_ADMIN_ID = 'sdip-production-super-admin'
+
+const PRODUCTION_EMPTY_CHECK = `
+  SELECT EXISTS (
+    SELECT 1 FROM users
+    UNION ALL SELECT 1 FROM user_sessions
+    UNION ALL SELECT 1 FROM datasets
+    UNION ALL SELECT 1 FROM data_files
+    UNION ALL SELECT 1 FROM processed_records
+    UNION ALL SELECT 1 FROM reports
+    UNION ALL SELECT 1 FROM invitations
+    UNION ALL SELECT 1 FROM audit_logs
+    UNION ALL SELECT 1 FROM system_settings
+    UNION ALL SELECT 1 FROM app_settings
+    UNION ALL SELECT 1 FROM integration_sources
+    UNION ALL SELECT 1 FROM site_regions
+    UNION ALL SELECT 1 FROM notification_preferences
+    UNION ALL SELECT 1 FROM notifications
+    UNION ALL SELECT 1 FROM user_reminders
+    UNION ALL SELECT 1 FROM weekly_report_runs
+  ) AS has_data
+`
 
 const DATASETS = {
   VV_MAINTENANCE:       'ds-vv-maintenance',
@@ -29,6 +51,49 @@ const FILENAME_TO_DATASET: Array<[RegExp, string]> = [
   [/top\s*event/i,           DATASETS.TOP_EVENT_GENERATORS],
 ]
 
+/**
+ * Seed only the initial production administrator, and only into an empty
+ * application database. Development/demo seed data is deliberately separate.
+ */
+export async function seedProductionAdmin(
+  database: typeof db = db,
+  seedAdminPassword = process.env.SEED_ADMIN_PASSWORD,
+  now = new Date().toISOString(),
+): Promise<boolean> {
+  const state = await database
+    .prepare(PRODUCTION_EMPTY_CHECK)
+    .get<{ has_data: boolean }>()
+
+  if (state?.has_data) {
+    console.warn('[seed] Production database is not empty; skipping initial admin seed.')
+    return false
+  }
+
+  if (!seedAdminPassword || seedAdminPassword.length < 8 || seedAdminPassword.length > 128) {
+    throw new Error('SEED_ADMIN_PASSWORD must be set to a password between 8 and 128 characters.')
+  }
+
+  await database.prepare(`
+    INSERT INTO users (
+      id, email, first_name, last_name, role, is_active,
+      password_hash, must_change_password, created_at, updated_at
+    ) VALUES (
+      @id, @email, NULL, NULL, 'SUPER_ADMIN', 1,
+      @password_hash, 1, @created_at, @updated_at
+    )
+    ON CONFLICT DO NOTHING
+  `).run({
+    id: PRODUCTION_ADMIN_ID,
+    email: 'moses@secutel.co.za',
+    password_hash: hashSync(seedAdminPassword, 10),
+    created_at: now,
+    updated_at: now,
+  })
+
+  console.log('[seed] Seeded production SUPER_ADMIN moses@secutel.co.za; password comes from SEED_ADMIN_PASSWORD.')
+  return true
+}
+
 export async function ensureSeed() {
   const now = new Date().toISOString()
 
@@ -40,7 +105,9 @@ export async function ensureSeed() {
     .prepare('SELECT id FROM users LIMIT 1')
     .get()) !== undefined
 
-  if (!hasUsers) {
+  if (process.env.NODE_ENV === 'production') {
+    if (!hasUsers) await seedProductionAdmin()
+  } else if (!hasUsers) {
     console.log('[seed] Fresh database — inserting demo user, datasets, and records.')
 
     const seedAdminPassword = process.env.SEED_ADMIN_PASSWORD
@@ -246,7 +313,7 @@ export async function ensureSeed() {
     owners: (await db.prepare(`SELECT COUNT(DISTINCT owner) AS c FROM processed_records WHERE owner IS NOT NULL`).get() as { c: number }).c,
   }
 
-  console.log('SDIP development seed completed.')
+  console.log('[seed] Database seed checks completed.')
   console.log(`  users:              ${counts.users}`)
   console.log(`  datasets:           ${counts.datasets}`)
   console.log(`  data_files:         ${counts.data_files}`)
@@ -255,8 +322,8 @@ export async function ensureSeed() {
   console.log(`  files migrated:     ${migrated}`)
   console.log(`  owners backfilled:  ${backfillResult.changes}`)
   console.log(`  site_regions:       ${mappingResult.added} added, ${mappingResult.skipped} already mapped (${mappingResult.total} sites)`)
-  if (!hasUsers) {
-    console.log(`  super admin:        xolile@secutel.co.za`)
+  if (!hasUsers && process.env.NODE_ENV !== 'production') {
+    console.log('  super admin:        xolile@secutel.co.za')
     console.log('  initial password:   provided through SEED_ADMIN_PASSWORD')
   }
 }

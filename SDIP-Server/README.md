@@ -20,12 +20,12 @@ npm install
 
 Create `SDIP-Server/.env` before starting the API. Choose one database setup path:
 
-- **Fresh PostgreSQL database:** do not run the SQLite import. Set `DATABASE_URL` and a unique `SEED_ADMIN_PASSWORD`, then run `npm run dev` for development or `npm run build` followed by `npm start`. Startup creates the schema and seeds the initial administrator when no seeded administrator exists.
+- **Fresh PostgreSQL database:** do not run the SQLite import. Set `DATABASE_URL` and a unique `SEED_ADMIN_PASSWORD`, then run `npm run dev` for development or `npm run build` followed by `npm start`. Development retains its demo seed. With `NODE_ENV=production`, startup creates only the `moses@secutel.co.za` SUPER_ADMIN account on a genuinely empty database; datasets, files, records, and other application tables stay empty. The account has no invented name and must change its password at first login.
 - **Import an existing SQLite database:** stop processes that write to the SQLite source, configure `DATABASE_URL` for the local `sdip` PostgreSQL database on port 5432, then run `npm run migrate:sqlite`. The importer reads `data/sdip.sqlite` without modifying it, imports supported tables in a transaction, refuses non-empty target tables, verifies row counts, and records a source fingerprint so a verified migration can safely be rerun. It preserves orphaned notification/report user references by creating inactive, deleted placeholder users; unexpected foreign-key violations stop the import. Pass a different SQLite file as the optional command argument.
 
 The API always uses PostgreSQL at runtime. The SQLite file is only an optional migration source; cleaning it does not clean PostgreSQL or alter data already imported there.
 
-The server applies schema updates at startup. For a fresh PostgreSQL database with no imported administrator, set `SEED_ADMIN_PASSWORD` before starting the server.
+The server applies schema updates at startup. On first production startup, set `SEED_ADMIN_PASSWORD` to a unique secret of 8–128 characters using deployment secret storage. It is hashed before being stored and is never included in the repository. Production bootstrap skips the admin seed if any application table already contains data; it does not import SQLite data or add demo rows.
 
 ## Configuration
 
@@ -39,7 +39,7 @@ The server loads environment variables through `dotenv`.
 | `NODE_ENV` | unset | Set to `production` for deployment; controls secure OIDC cookie behavior |
 | `JWT_SECRET` | none | Required for signing and verifying access tokens; use a long random secret |
 | `DATABASE_URL` | none | PostgreSQL connection URL; local migration requires `localhost:5432/sdip` |
-| `SEED_ADMIN_PASSWORD` | none | Required for initial seeding of a fresh database; choose a unique password |
+| `SEED_ADMIN_PASSWORD` | none | Required on first startup of an empty production database; becomes the initial password for `moses@secutel.co.za` |
 | `AZURE_CLIENT_ID` | none | Optional Microsoft OIDC application client ID |
 | `AZURE_TENANT_ID` | none | Optional Microsoft OIDC tenant ID |
 | `AZURE_CLIENT_SECRET` | none | Optional Microsoft OIDC client secret |
